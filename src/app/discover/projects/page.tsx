@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownWideNarrow, ArrowLeft, ExternalLink, Github, Loader2, Plus, RefreshCw, Search, Settings, Star, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowLeft, BookOpen, Clock, Code2, ExternalLink, GitFork, Github, Loader2, Plus, RefreshCw, Rss, Scale, Search, Settings, Sparkles, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
+import { rssPlainText } from "@/lib/rss/displayContent";
 import { toast } from "sonner";
 
 type ConnectorConfig = {
@@ -21,15 +24,263 @@ type Project = {
   stars: number; forks: number; topics: string[]; upstreamUpdatedAt: string | null; lastSyncedAt: string;
 };
 type ProjectResponse = { data: Project[]; languages: string[] };
+type TrendingPeriod = "daily" | "weekly" | "monthly";
+type TrendingLanguage = { displayName: string; slug: string };
+type TrendingRepository = {
+  id: string;
+  fullName: string;
+  canonicalUrl: string;
+  description: string | null;
+  imageUrl: string;
+  imageAlt: string;
+  ownerAvatarUrl: string;
+  rank: number;
+};
+type TrendingResponse = {
+  data: TrendingRepository[];
+  languages: TrendingLanguage[];
+  feedUrl: string;
+  generatedAt: string | null;
+};
+type TrendingRepositoryMetadata = {
+  description: string | null;
+  homepage: string | null;
+  language: string | null;
+  stars: number;
+  forks: number;
+  topics: string[];
+  license: string | null;
+  ownerLogin: string | null;
+  ownerAvatarUrl: string | null;
+  updatedAt: string | null;
+};
+type TrendingRepositoryDetails = {
+  overview: string | null;
+  summary: string | null;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  publishedAt: string | null;
+  generatedAt: string | null;
+  metadata: TrendingRepositoryMetadata | null;
+};
+type TrendingRepositorySummary = {
+  summary: string;
+  relevanceScore: number;
+  relevanceExplanation: string;
+  tags: string[];
+};
 
 type SearchConfig = ConnectorConfig["config"];
 const EMPTY_CONFIG: SearchConfig = { query: "", topic: "", language: "", sort: "stars", resultLimit: 30 };
 const formatCount = (count: number) => new Intl.NumberFormat(undefined, { notation: count >= 10_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(count);
 
+function TrendingRepositoryDialog({
+  repository,
+  period,
+  language,
+  spokenLanguage,
+  generatedAt,
+  onClose,
+}: {
+  repository: TrendingRepository;
+  period: TrendingPeriod;
+  language: string;
+  spokenLanguage: "any" | "en";
+  generatedAt: string | null;
+  onClose: () => void;
+}) {
+  const [details, setDetails] = useState<TrendingRepositoryDetails | null>(null);
+  const [loadingDetails, setLoadingDetails] = useState(true);
+  const [contentError, setContentError] = useState("");
+  const [summary, setSummary] = useState<TrendingRepositorySummary | null>(null);
+  const [loadingSummary, setLoadingSummary] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
+
+  const loadRepositoryDetails = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({ fullName: repository.fullName, period, language, spokenLanguage });
+      const response = await fetch(`/api/projects/trending/repository?${params}`, { cache: "no-store" });
+      const payload = await response.json() as { data?: TrendingRepositoryDetails; error?: string };
+      if (!response.ok || !payload.data) {
+        throw new Error(payload.error ?? "Could not load repository details.");
+      }
+      setDetails(payload.data);
+      setSummary(null);
+      setSummaryError("");
+    } catch (cause) {
+      setContentError(cause instanceof Error ? cause.message : "Could not load repository details.");
+    } finally {
+      setLoadingDetails(false);
+    }
+  }, [repository.fullName, period, language, spokenLanguage]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => void loadRepositoryDetails(), 0);
+    return () => clearTimeout(timer);
+  }, [loadRepositoryDetails]);
+
+  const generateSummary = async () => {
+    const content = rssPlainText([
+      details?.overview,
+      details?.metadata?.description,
+      details?.summary,
+      repository.description,
+    ].filter(Boolean).join("\n\n")).slice(0, 3_000);
+    if (!content) {
+      setSummaryError("There is no project overview to summarize.");
+      return;
+    }
+
+    setLoadingSummary(true);
+    setSummaryError("");
+    try {
+      const response = await fetch("/api/projects/trending/summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName: repository.fullName, content }),
+      });
+      const payload = await response.json() as { data?: TrendingRepositorySummary; error?: string };
+      if (!response.ok || !payload.data) {
+        throw new Error(payload.error ?? "Could not summarize this repository.");
+      }
+      setSummary(payload.data);
+    } catch (cause) {
+      setSummaryError(cause instanceof Error ? cause.message : "Could not summarize this repository.");
+    } finally {
+      setLoadingSummary(false);
+    }
+  };
+
+  const metadata = details?.metadata;
+  const previewImage = details?.imageUrl || repository.imageUrl || metadata?.ownerAvatarUrl;
+  const feedGeneratedAt = details?.generatedAt || generatedAt;
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+        <DialogHeader className="pr-8">
+          <DialogDescription>GitHub Trending RSS · {period} · Rank #{repository.rank}</DialogDescription>
+          <DialogTitle className="break-all text-xl">{repository.fullName}</DialogTitle>
+        </DialogHeader>
+        <article className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 px-2.5 py-1 text-emerald-600"><Github size={14} />GitHub</span>
+            <span className="inline-flex items-center gap-1"><Clock size={14} />Feed generated {feedGeneratedAt ? new Date(feedGeneratedAt).toLocaleString() : "date unavailable"}</span>
+            {details && <span>{details.publishedAt ? `RSS entry published ${new Date(details.publishedAt).toLocaleDateString()}` : "RSS publication date unavailable"}</span>}
+            {metadata?.updatedAt && <span className="inline-flex items-center gap-1"><RefreshCw size={13} />Updated {new Date(metadata.updatedAt).toLocaleDateString()}</span>}
+          </div>
+          {previewImage && (
+            <div className="flex w-full justify-center">
+              <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-muted/40">
+                <Image
+                  src={previewImage}
+                  alt={details?.imageAlt || repository.imageAlt}
+                  fill
+                  unoptimized
+                  sizes="(max-width: 768px) 100vw, 768px"
+                  className="object-contain object-center"
+                  onError={(event) => {
+                    if (event.currentTarget.src !== repository.ownerAvatarUrl) {
+                      event.currentTarget.src = repository.ownerAvatarUrl;
+                    } else {
+                      event.currentTarget.style.visibility = "hidden";
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          )}
+          {metadata && (
+            <section className="space-y-4 rounded-2xl border border-border bg-gradient-to-br from-primary/5 via-muted/20 to-transparent p-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-border bg-background/80 p-3 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="rounded-lg bg-amber-500/10 p-2 text-amber-600"><Star size={17} /></span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Community</span>
+                  </div>
+                  <p className="mt-3 flex items-baseline gap-1.5"><strong className="text-2xl font-extrabold tracking-tight text-foreground">{formatCount(metadata.stars)}</strong><span className="text-xs text-muted-foreground">stars</span></p>
+                </div>
+                <div className="rounded-xl border border-border bg-background/80 p-3 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="rounded-lg bg-primary/10 p-2 text-primary"><GitFork size={17} /></span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Activity</span>
+                  </div>
+                  <p className="mt-3 flex items-baseline gap-1.5"><strong className="text-2xl font-extrabold tracking-tight text-foreground">{formatCount(metadata.forks)}</strong><span className="text-xs text-muted-foreground">forks</span></p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {metadata.language && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 py-1.5 text-xs font-medium"><Code2 size={13} className="text-primary" />{metadata.language}</span>}
+                {metadata.license && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 py-1.5 text-xs font-medium"><Scale size={13} className="text-primary" />{metadata.license}</span>}
+                {metadata.ownerLogin && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 py-1.5 text-xs font-medium"><Github size={13} className="text-primary" />{metadata.ownerLogin}</span>}
+              </div>
+              {metadata.topics.length > 0 && <div className="flex flex-wrap gap-1.5">{metadata.topics.map((topic) => <span key={topic} className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">{topic}</span>)}</div>}
+              {metadata.homepage && <a href={metadata.homepage} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg bg-primary/10 px-3 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/15"><ExternalLink size={14} />Visit project website</a>}
+            </section>
+          )}
+          <Button onClick={() => void generateSummary()} disabled={loadingSummary || loadingDetails || Boolean(summary)} className="w-full">
+            {loadingSummary ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Sparkles size={16} className="mr-2" />}
+            {summary ? "AI summary ready" : loadingSummary ? "Generating summary…" : "Generate AI summary"}
+          </Button>
+          {summaryError && <p role="alert" className="text-sm text-destructive">{summaryError}</p>}
+          {summary && (
+            <section className="rounded-xl border border-primary/30 bg-primary/5 p-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />AI Summary</h2>
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{summary.summary}</p>
+              <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-muted-foreground">
+                Relevance {summary.relevanceScore}/10 · {summary.relevanceExplanation}
+              </p>
+              {summary.tags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{summary.tags.map((tag) => <span key={tag} className="rounded-full bg-primary/10 px-2 py-1 text-xs text-primary">{tag}</span>)}</div>}
+            </section>
+          )}
+          {(metadata?.description || repository.description) && (
+            <section>
+              <h2 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"><Rss size={13} />Project description</h2>
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">{metadata?.description || repository.description}</p>
+            </section>
+          )}
+          <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">README overview</h2>
+              <Button size="sm" variant="outline" onClick={() => { setLoadingDetails(true); setContentError(""); void loadRepositoryDetails(); }} disabled={loadingDetails} className="shrink-0">
+                {loadingDetails ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <RefreshCw size={14} className="mr-1.5" />}
+                {loadingDetails ? "Loading details…" : "Refresh details"}
+              </Button>
+            </div>
+            {contentError && <p role="alert" className="text-xs text-destructive">{contentError}</p>}
+            {loadingDetails && !details && <div className="h-20 animate-pulse rounded-lg bg-muted" />}
+            {details?.overview ? (
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">{details.overview}</p>
+            ) : !loadingDetails ? (
+              <p className="text-sm text-muted-foreground">No README overview is available in this trending feed.</p>
+            ) : null}
+            {!metadata && !loadingDetails && <p className="text-xs text-muted-foreground">GitHub statistics are unavailable right now.</p>}
+            <p className="text-xs text-muted-foreground">This overview omits setup instructions and code examples.</p>
+          </section>
+          <a href={repository.canonicalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-primary hover:bg-muted">
+            <ExternalLink size={14} />Read full README on GitHub
+          </a>
+          <p className="flex items-center gap-1 text-xs text-muted-foreground"><BookOpen size={13} />The AI summary uses this overview and is generated on demand; it is not saved.</p>
+        </article>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function ProjectsPage() {
+  const [view, setView] = useState<"search" | "trending">("search");
   const [connectors, setConnectors] = useState<ConnectorConfig[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [languages, setLanguages] = useState<string[]>([]);
+  const [trendingRepositories, setTrendingRepositories] = useState<TrendingRepository[]>([]);
+  const [trendingLanguages, setTrendingLanguages] = useState<TrendingLanguage[]>([]);
+  const [trendingPeriod, setTrendingPeriod] = useState<TrendingPeriod>("daily");
+  const [trendingLanguage, setTrendingLanguage] = useState("all");
+  const [trendingSpokenLanguage, setTrendingSpokenLanguage] = useState<"any" | "en">("any");
+  const [trendingFeedUrl, setTrendingFeedUrl] = useState("");
+  const [trendingGeneratedAt, setTrendingGeneratedAt] = useState<string | null>(null);
+  const [trendingLoading, setTrendingLoading] = useState(false);
+  const [trendingError, setTrendingError] = useState("");
+  const [selectedTrendingRepository, setSelectedTrendingRepository] = useState<TrendingRepository | null>(null);
   const [config, setConfig] = useState(EMPTY_CONFIG);
   const [name, setName] = useState("GitHub discovery");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -61,6 +312,32 @@ export default function ProjectsPage() {
     if (!response.ok) throw new Error(payload.error ?? "Could not load connectors.");
     setConnectors(payload.data ?? []);
   }, []);
+
+  const loadTrending = async (
+    period = trendingPeriod,
+    language = trendingLanguage,
+    spokenLanguage = trendingSpokenLanguage,
+  ) => {
+    setTrendingLoading(true);
+    setTrendingError("");
+    setTrendingRepositories([]);
+    setTrendingFeedUrl("");
+    setTrendingGeneratedAt(null);
+    try {
+      const params = new URLSearchParams({ period, language, spokenLanguage });
+      const response = await fetch(`/api/projects/trending?${params}`);
+      const payload = await response.json() as TrendingResponse & { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not load GitHub Trending RSS.");
+      setTrendingRepositories(payload.data);
+      setTrendingLanguages(payload.languages);
+      setTrendingFeedUrl(payload.feedUrl);
+      setTrendingGeneratedAt(payload.generatedAt);
+    } catch (cause) {
+      setTrendingError(cause instanceof Error ? cause.message : "Could not load GitHub Trending RSS.");
+    } finally {
+      setTrendingLoading(false);
+    }
+  };
 
   const refresh = useCallback(async () => {
     setError("");
@@ -150,7 +427,7 @@ export default function ProjectsPage() {
       </header>
       <div className="mx-auto grid max-w-7xl gap-6 px-3 py-5 sm:gap-8 sm:px-5 sm:py-8 lg:grid-cols-[300px_1fr]">
         <aside className="space-y-5">
-          <div><p className="text-xs font-semibold uppercase tracking-wider text-primary">Discover</p><h1 className="mt-1 text-2xl font-bold">Projects</h1><p className="mt-2 text-sm text-muted-foreground">Find public GitHub repositories and follow their metadata over time.</p></div>
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-primary">Discover</p><h1 className="mt-1 text-2xl font-bold">Projects</h1><p className="mt-2 text-sm text-muted-foreground">Search public repositories or browse GitHub Trending RSS.</p></div>
           <section id="add-connector" className="rounded-2xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 font-semibold"><Github size={17} />Add GitHub search</h2>
             <p className="mt-1 text-xs text-muted-foreground">Searches public repositories only. Up to 50 results are saved per sync.</p>
@@ -169,12 +446,47 @@ export default function ProjectsPage() {
           </section>
         </aside>
         <section className="min-w-0">
-          <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between"><div><h2 className="text-xl font-bold">Repository discovery</h2><p className="mt-1 text-sm text-muted-foreground">GitHub Search results are ranked by the selected criterion, not a trending feed.</p></div><div className="text-xs text-muted-foreground">{projects.length} saved projects</div></div>
-          <div className="grid gap-2 py-4 sm:grid-cols-[1fr_180px_180px]"><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label="Search saved projects" placeholder="Search repositories" value={search} onChange={(event) => setSearch(event.target.value)} /></div><select aria-label="Filter by language" value={language} onChange={(event) => setLanguage(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="">All languages</option>{languages.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Sort projects" value={sort} onChange={(event) => setSort(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name A–Z</option></select></div>
-          {message && <p className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700" role="status">{message}</p>}{error && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
-          {loading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : projects.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Github className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">No projects saved yet</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">Add a GitHub search and sync it to discover repositories. Search the saved projects here after the first sync.</p></div> : <div className="grid gap-3 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="flex min-h-40 flex-col rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-md"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><a href={project.canonicalUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 font-semibold text-primary hover:underline"><span className="truncate">{project.fullName}</span><ExternalLink size={13} className="shrink-0" /></a><p className="mt-2 line-clamp-2 min-h-10 text-sm text-muted-foreground">{project.description || "No description provided."}</p></div></div><div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1"><Star size={13} className="text-amber-500" />{formatCount(project.stars)}</span><span className="inline-flex items-center gap-1"><ArrowDownWideNarrow size={13} />{formatCount(project.forks)} forks</span>{project.language && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" />{project.language}</span>}{project.upstreamUpdatedAt && <span>Updated {new Date(project.upstreamUpdatedAt).toLocaleDateString()}</span>}</div>{project.topics.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{project.topics.slice(0, 5).map((topic) => <span key={topic} className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] text-primary">{topic}</span>)}</div>}</article>)}</div>}
+          <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="GitHub discovery mode">
+            <button type="button" role="tab" aria-selected={view === "search"} onClick={() => setView("search")} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "search" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Github size={15} />Repository search</button>
+            <button type="button" role="tab" aria-selected={view === "trending"} onClick={() => { setView("trending"); void loadTrending(); }} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "trending" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Rss size={15} />Trending RSS</button>
+          </div>
+          {view === "search" ? (
+            <>
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between"><div><h2 className="text-xl font-bold">Repository discovery</h2><p className="mt-1 text-sm text-muted-foreground">GitHub Search results are ranked by the selected criterion, not a trending feed.</p></div><div className="text-xs text-muted-foreground">{projects.length} saved projects</div></div>
+              <div className="grid gap-2 py-4 sm:grid-cols-[1fr_180px_180px]"><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label="Search saved projects" placeholder="Search repositories" value={search} onChange={(event) => setSearch(event.target.value)} /></div><select aria-label="Filter by language" value={language} onChange={(event) => setLanguage(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="">All languages</option>{languages.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Sort projects" value={sort} onChange={(event) => setSort(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name A–Z</option></select></div>
+              {message && <p className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700" role="status">{message}</p>}{error && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
+              {loading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : projects.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Github className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">No projects saved yet</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">Add a GitHub search and sync it to discover repositories. Search the saved projects here after the first sync.</p></div> : <div className="grid gap-3 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="flex min-h-40 flex-col rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-md"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><a href={project.canonicalUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 font-semibold text-primary hover:underline"><span className="truncate">{project.fullName}</span><ExternalLink size={13} className="shrink-0" /></a><p className="mt-2 line-clamp-2 min-h-10 text-sm text-muted-foreground">{project.description || "No description provided."}</p></div></div><div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1"><Star size={13} className="text-amber-500" />{formatCount(project.stars)}</span><span className="inline-flex items-center gap-1"><ArrowDownWideNarrow size={13} />{formatCount(project.forks)} forks</span>{project.language && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" />{project.language}</span>}{project.upstreamUpdatedAt && <span>Updated {new Date(project.upstreamUpdatedAt).toLocaleDateString()}</span>}</div>{project.topics.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{project.topics.slice(0, 5).map((topic) => <span key={topic} className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] text-primary">{topic}</span>)}</div>}</article>)}</div>}
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
+                <div><h2 className="text-xl font-bold">GitHub Trending RSS</h2><p className="mt-1 text-sm text-muted-foreground">Browse trending repositories from the daily feeds generated by the linked open-source project.</p></div>
+                {trendingFeedUrl && <a href={trendingFeedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">Open RSS feed<ExternalLink size={13} /></a>}
+              </div>
+              <div className="grid gap-3 py-4 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="block text-xs font-medium">Trending period<select value={trendingPeriod} onChange={(event) => { const next = event.target.value as TrendingPeriod; setTrendingPeriod(next); void loadTrending(next, trendingLanguage, trendingSpokenLanguage); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
+                <label className="block text-xs font-medium">Repository language<select value={trendingLanguage} onChange={(event) => { const next = event.target.value; setTrendingLanguage(next); void loadTrending(trendingPeriod, next, trendingSpokenLanguage); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All Languages</option>{trendingLanguages.filter((item) => item.slug !== "all").map((item) => <option key={item.slug} value={item.slug}>{item.displayName}</option>)}</select></label>
+                <label className="block text-xs font-medium">README language<select value={trendingSpokenLanguage} onChange={(event) => { const next = event.target.value as "any" | "en"; setTrendingSpokenLanguage(next); void loadTrending(trendingPeriod, trendingLanguage, next); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="any">Any language</option><option value="en">English</option></select></label>
+                <Button type="button" variant="outline" disabled={trendingLoading} onClick={() => void loadTrending()} className="self-end">{trendingLoading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <RefreshCw size={15} className="mr-2" />}Refresh feed</Button>
+              </div>
+              {trendingGeneratedAt && <p className="mb-3 text-xs text-muted-foreground">Feed generated {new Date(trendingGeneratedAt).toLocaleString()} · source refreshes daily.</p>}
+              {trendingError && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{trendingError}</p>}
+              {trendingLoading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-32 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : trendingRepositories.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Rss className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">No trending repositories found</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">The selected RSS feed did not contain any valid GitHub repositories. Try another language or period.</p></div> : <div className="grid gap-3 md:grid-cols-2">{trendingRepositories.map((repository) => <article key={repository.id} className="rounded-2xl border border-border bg-card p-0 transition-shadow hover:shadow-md"><button type="button" onClick={() => setSelectedTrendingRepository(repository)} aria-label={`View details for ${repository.fullName}`} className="flex min-h-36 w-full flex-col p-4 text-left focus-visible:outline-2 focus-visible:outline-primary"><span className="relative mb-3 block aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted/40"><Image src={repository.imageUrl} alt={repository.imageAlt} fill unoptimized sizes="(max-width: 768px) 100vw, 50vw" className="object-contain object-center" onError={(event) => { if (event.currentTarget.src !== repository.ownerAvatarUrl) event.currentTarget.src = repository.ownerAvatarUrl; else event.currentTarget.style.visibility = "hidden"; }} /></span><span className="flex w-full items-start justify-between gap-3"><span className="min-w-0 font-semibold text-primary">{repository.fullName}</span><span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">#{repository.rank}</span></span><span className="mt-2 line-clamp-3 text-sm text-muted-foreground">{repository.description || "No description provided."}</span></button></article>)}</div>}
+            </>
+          )}
         </section>
       </div>
+      {selectedTrendingRepository && (
+        <TrendingRepositoryDialog
+          key={selectedTrendingRepository.id}
+          repository={selectedTrendingRepository}
+          period={trendingPeriod}
+          language={trendingLanguage}
+          spokenLanguage={trendingSpokenLanguage}
+          generatedAt={trendingGeneratedAt}
+          onClose={() => setSelectedTrendingRepository(null)}
+        />
+      )}
     </main>
   );
 }

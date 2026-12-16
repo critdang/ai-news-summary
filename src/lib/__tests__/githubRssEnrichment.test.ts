@@ -28,15 +28,29 @@ describe("fetchGitHubRepositoryMetadata", () => {
       headers: new Headers(),
       json: async () => ({
         full_name: "owner/repo",
+        description: "A useful repository",
+        homepage: "https://example.com/",
+        language: "TypeScript",
         stargazers_count: 12,
         forks_count: 3,
         topics: ["news"],
+        license: { spdx_id: "MIT" },
+        owner: { login: "owner", avatar_url: "https://avatars.githubusercontent.com/u/42?v=4" },
         updated_at: updatedAt,
       }),
     } as Response);
 
     await expect(fetchGitHubRepositoryMetadata("owner/repo")).resolves.toMatchObject({
       fullName: "owner/repo",
+      description: "A useful repository",
+      homepage: "https://example.com/",
+      language: "TypeScript",
+      stars: 12,
+      forks: 3,
+      topics: ["news"],
+      license: "MIT",
+      ownerLogin: "owner",
+      ownerAvatarUrl: "https://avatars.githubusercontent.com/u/42?v=4",
       updatedAt: new Date(updatedAt),
     });
   });

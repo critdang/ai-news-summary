@@ -33,6 +33,7 @@ The root is the Next.js application root. The main UI routes include `/`,
 - **On-demand work:** `/api/briefing`, `/api/ingestion/refresh`,
   `/api/provider-credentials`
 - **Projects/connectors:** `/api/connectors/*`, `/api/projects`
+- **GitHub Trending RSS:** `/api/projects/trending/*`
 - **Scheduled jobs:** `/api/cron/ingest`, `/api/cron/cleanup`
 
 ## Components and boundaries
@@ -60,7 +61,9 @@ The root is the Next.js application root. The main UI routes include `/`,
   API performs bounded on-demand work. Credentials are not returned to the UI.
 - **Connectors/Projects:** `src/lib/connectors/registry.ts` registers the
   GitHub public repository connector. Connector config and sync APIs validate
-  user ownership. Projects and daily metrics are separate from `Article`.
+  user ownership. `/api/projects/trending` reads a fixed upstream RSS service
+  on demand; those live results are not persisted. Projects and daily metrics
+  are separate from `Article`.
 
 ## Data model
 
@@ -97,7 +100,12 @@ externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
 5. **GitHub Projects:** authenticated connector sync → fixed GitHub REST
    Search API host → normalized public repository metadata → user-owned
    `Project` and UTC-dated metric snapshot records. `GITHUB_TOKEN` is optional
-   and server-only.
+   and server-only. The separate `/api/projects/trending` route reads
+   GitHub Trending RSS on demand and returns validated repository links without
+   persisting them. The authenticated detail route exposes a bounded README
+   overview, a representative image and GitHub metadata; the summary route
+   generates a transient AI summary from that overview and feed description.
+   Full setup instructions and code examples remain on GitHub.
 6. **Cleanup:** Vercel Cron invokes `/api/cron/cleanup` at 08:30 UTC. It
    removes eligible expired rows according to per-user retention preferences,
    excluding bookmarked articles and articles with notes.
@@ -121,6 +129,9 @@ is used for CI only; older phase notes that describe scheduled GitHub Actions
 are historical. Dockerfile/Compose artifacts are present, but their continued
 support and the Compose Redis service's role in the current app are unverified.
 
-The implemented connector is public GitHub repository search. Releases,
-generic JSON/REST connectors, private repository access, and scheduled project
-sync are not implemented. Briefings are on demand and are not archived.
+The implemented connector is public GitHub repository search; a separate
+on-demand view reads public repositories from
+[GitHub Trending RSS](https://mshibanami.github.io/GitHubTrendingRSS/).
+Trending entries are not persisted. Releases, generic JSON/REST connectors,
+private repository access, and scheduled project sync are not implemented.
+Briefings are on demand and are not archived.
