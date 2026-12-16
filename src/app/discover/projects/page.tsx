@@ -74,6 +74,12 @@ type SearchConfig = ConnectorConfig["config"];
 const EMPTY_CONFIG: SearchConfig = { query: "", topic: "", language: "", sort: "stars", resultLimit: 30 };
 const formatCount = (count: number) => new Intl.NumberFormat(undefined, { notation: count >= 10_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(count);
 
+function compactProjectText(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const end = value.lastIndexOf(" ", maxLength);
+  return `${value.slice(0, end > 0 ? end : maxLength).trimEnd()}…`;
+}
+
 function TrendingRepositoryDialog({
   repository,
   period,
@@ -95,6 +101,7 @@ function TrendingRepositoryDialog({
   const [summary, setSummary] = useState<TrendingRepositorySummary | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+  const [overviewExpanded, setOverviewExpanded] = useState(false);
 
   const loadRepositoryDetails = useCallback(async () => {
     try {
@@ -154,10 +161,16 @@ function TrendingRepositoryDialog({
   const metadata = details?.metadata;
   const previewImage = details?.imageUrl || repository.imageUrl || metadata?.ownerAvatarUrl;
   const feedGeneratedAt = details?.generatedAt || generatedAt;
+  const overview = rssPlainText(details?.overview);
+  const projectDescription = metadata?.description
+    ? rssPlainText(metadata.description)
+    : overview ? "" : rssPlainText(repository.description);
+  const compactDescription = compactProjectText(projectDescription, 360);
+  const overviewPreview = overviewExpanded ? overview : compactProjectText(overview, 850);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto p-3 sm:w-[90vw] sm:max-w-4xl sm:p-5">
         <DialogHeader className="pr-8">
           <DialogDescription>GitHub Trending RSS · {period} · Rank #{repository.rank}</DialogDescription>
           <DialogTitle className="break-all text-xl">{repository.fullName}</DialogTitle>
@@ -171,14 +184,14 @@ function TrendingRepositoryDialog({
           </div>
           {previewImage && (
             <div className="flex w-full justify-center">
-              <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-muted/40">
+              <div className="relative aspect-[16/7] w-full max-w-5xl overflow-hidden rounded-xl border border-border bg-gradient-to-br from-primary/5 via-muted/40 to-background sm:aspect-video">
                 <Image
                   src={previewImage}
                   alt={details?.imageAlt || repository.imageAlt}
                   fill
                   unoptimized
-                  sizes="(max-width: 768px) 100vw, 768px"
-                  className="object-contain object-center"
+                  sizes="(max-width: 640px) 100vw, (max-width: 1024px) 90vw, 896px"
+                  className="object-contain object-center p-2"
                   onError={(event) => {
                     if (event.currentTarget.src !== repository.ownerAvatarUrl) {
                       event.currentTarget.src = repository.ownerAvatarUrl;
@@ -223,7 +236,7 @@ function TrendingRepositoryDialog({
           </Button>
           {summaryError && <p role="alert" className="text-sm text-destructive">{summaryError}</p>}
           {summary && (
-            <section className="rounded-xl border border-primary/30 bg-primary/5 p-4">
+            <section className="rounded-2xl border border-primary/30 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-4 sm:p-5">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />AI Summary</h2>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{summary.summary}</p>
               <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-muted-foreground">
@@ -232,29 +245,45 @@ function TrendingRepositoryDialog({
               {summary.tags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{summary.tags.map((tag) => <span key={tag} className="rounded-full bg-primary/10 px-2 py-1 text-xs text-primary">{tag}</span>)}</div>}
             </section>
           )}
-          {(metadata?.description || repository.description) && (
-            <section>
-              <h2 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"><Rss size={13} />Project description</h2>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">{metadata?.description || repository.description}</p>
+          {compactDescription && (
+            <section className="rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/5 via-background to-muted/30 p-4 sm:p-5">
+              <h2 className="flex items-center gap-2 text-sm font-semibold"><Rss size={15} className="text-primary" />Project description</h2>
+              <p className="mt-2 break-words text-sm leading-6 text-foreground/85">{compactDescription}</p>
             </section>
           )}
-          <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">README overview</h2>
+          <section className="overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="flex flex-col gap-3 border-b border-border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-semibold"><BookOpen size={15} className="text-primary" />README overview</h2>
+                <p className="mt-1 text-xs text-muted-foreground">A concise introduction extracted from the project README.</p>
+              </div>
               <Button size="sm" variant="outline" onClick={() => { setLoadingDetails(true); setContentError(""); void loadRepositoryDetails(); }} disabled={loadingDetails} className="shrink-0">
                 {loadingDetails ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <RefreshCw size={14} className="mr-1.5" />}
                 {loadingDetails ? "Loading details…" : "Refresh details"}
               </Button>
             </div>
-            {contentError && <p role="alert" className="text-xs text-destructive">{contentError}</p>}
-            {loadingDetails && !details && <div className="h-20 animate-pulse rounded-lg bg-muted" />}
-            {details?.overview ? (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">{details.overview}</p>
-            ) : !loadingDetails ? (
-              <p className="text-sm text-muted-foreground">No README overview is available in this trending feed.</p>
-            ) : null}
-            {!metadata && !loadingDetails && <p className="text-xs text-muted-foreground">GitHub statistics are unavailable right now.</p>}
-            <p className="text-xs text-muted-foreground">This overview omits setup instructions and code examples.</p>
+            <div className="space-y-3 p-4 sm:p-5">
+              {contentError && <p role="alert" className="text-sm text-destructive">{contentError}</p>}
+              {loadingDetails && !details && <div className="h-20 animate-pulse rounded-lg bg-muted" />}
+              {overview ? (
+                <>
+                  <p className="max-w-4xl break-words text-sm leading-7 text-foreground/85">{overviewPreview}</p>
+                  {overview.length > 850 && (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setOverviewExpanded((expanded) => !expanded)}>
+                      {overviewExpanded ? "Show less" : "Read more"}
+                    </Button>
+                  )}
+                </>
+              ) : !loadingDetails ? (
+                <p className="text-sm text-muted-foreground">No README overview is available in this trending feed.</p>
+              ) : null}
+              {!metadata && !loadingDetails && (
+                <p role="status" className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
+                  GitHub did not return repository statistics; this may be temporary or rate-limited. The README preview is still available.
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">Setup instructions and code examples are omitted.</p>
+            </div>
           </section>
           <a href={repository.canonicalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-primary hover:bg-muted">
             <ExternalLink size={14} />Read full README on GitHub
