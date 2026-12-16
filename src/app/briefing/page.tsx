@@ -13,7 +13,8 @@ type BriefingArticle = {
   url: string;
   publisher: string;
   category: string;
-  publishedAt: string | null;
+  displayDate: string | null;
+  dateLabel: string;
   summary: string;
   relevanceScore: number;
   relevanceExplanation: string;
@@ -51,6 +52,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
   const [error, setError] = useState<string | null>(null);
   const [scanned, setScanned] = useState(0);
   const [truncated, setTruncated] = useState(false);
+  const [omitted, setOmitted] = useState(0);
   const [refresh, setRefresh] = useState<RefreshReport | null>(null);
   const [providerInfo, setProviderInfo] = useState<{ provider: string | null; model: string | null } | null>(null);
   const [articleUrl, setArticleUrl] = useState("");
@@ -76,6 +78,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
     setError(null);
     setRefresh(null);
     setProviderInfo(null);
+    setOmitted(0);
     try {
       const response = await fetch("/api/briefing", {
         method: "POST",
@@ -88,6 +91,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
       setArticles(body.data || []);
       setScanned(body.scanned || 0);
       setTruncated(Boolean(body.truncated));
+      setOmitted(Number(body.omitted) || 0);
       setProviderInfo({ provider: body.provider ?? null, model: body.model ?? null });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Briefing generation failed");
@@ -108,6 +112,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
     setError(null);
     setRefresh(null);
     setProviderInfo(null);
+    setOmitted(0);
     try {
       const response = await fetch("/api/briefing", {
         method: "POST",
@@ -119,6 +124,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
       setArticles(body.data || []);
       setScanned(body.scanned || 0);
       setTruncated(false);
+      setOmitted(0);
       setProviderInfo({ provider: body.provider ?? null, model: body.model ?? null });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "URL briefing generation failed");
@@ -185,7 +191,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
                     {loading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Sparkles size={15} className="mr-2" />}
                     {loading ? "Fetching feeds and generating…" : "Generate Briefing"}
                   </Button>
-                  <span className="hidden text-xs text-muted-foreground sm:inline">Summarizes up to 50 recent articles</span>
+                  <span className="hidden text-xs text-muted-foreground sm:inline">Summarizes all articles in range; provider usage depends on feed volume</span>
                 </div>
               </>
             ) : (
@@ -214,14 +220,14 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
               <div className="flex items-center gap-2"><Newspaper size={18} className="text-primary" /><h2 className="font-semibold">Briefing results</h2><span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{scanned} scanned · {articles.length} summarized</span></div>
               <div className="flex flex-wrap gap-2">{IMPACTS.map(({ value, label, Icon, tone }) => <button key={value} onClick={() => toggleItem(value, selectedImpacts, setSelectedImpacts)} aria-pressed={selectedImpacts.includes(value)} className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium", tone, !selectedImpacts.includes(value) && "opacity-45") }><Icon size={13} />{label}<span>{counts[value]}</span></button>)}</div>
             </div>}
-            {truncated && <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-600 dark:text-amber-300"><AlertTriangle size={14} className="mr-2 inline" />Some articles exceeded the briefing batch limits and were left out.</p>}
+            {truncated && <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-600 dark:text-amber-300"><AlertTriangle size={14} className="mr-2 inline" />{omitted} matching article{omitted === 1 ? "" : "s"} could not be summarized. Check provider availability or rate limits, then retry.</p>}
             {refresh && <div role="status" className="rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
               Checked {refresh.sourcesChecked} selected feed{refresh.sourcesChecked === 1 ? "" : "s"}; fetched {refresh.itemsFetched} RSS item{refresh.itemsFetched === 1 ? "" : "s"}; saved {refresh.newArticles} new article{refresh.newArticles === 1 ? "" : "s"}.
               {refresh.failedSources.length > 0 && <span className="mt-1 block text-amber-600 dark:text-amber-300">Could not refresh: {refresh.failedSources.join(", " )}</span>}
               {providerInfo?.provider && <span className="mt-1 block">Briefing generated with {providerInfo.provider}{providerInfo.model ? ` · ${providerInfo.model}` : ""}.</span>}
             </div>}
             {error && <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"><AlertTriangle size={15} className="mr-2 inline" />{error}</div>}
-            {!loading && articles.length === 0 && !error && <div className="flex flex-col items-center rounded-2xl border border-dashed border-border py-16 text-center"><Newspaper size={32} className="mb-3 text-muted-foreground" /><h2 className="font-semibold">No briefing generated</h2><p className="mt-1 text-sm text-muted-foreground">Choose categories and a time range, then generate a briefing from their feeds.</p>{refresh && <p className="mt-2 max-w-xl text-xs text-muted-foreground">The selected feeds were checked. Only articles published within the selected range are included; try a wider range if those feeds returned no recent articles.</p>}</div>}
+            {!loading && articles.length === 0 && !error && <div className="flex flex-col items-center rounded-2xl border border-dashed border-border py-16 text-center"><Newspaper size={32} className="mb-3 text-muted-foreground" /><h2 className="font-semibold">No briefing generated</h2><p className="mt-1 text-sm text-muted-foreground">Choose categories and a time range, then generate a briefing from their feeds.</p>{refresh && <p className="mt-2 max-w-xl text-xs text-muted-foreground">The selected feeds were checked. Articles are included by publication date, GitHub update date, or first received date; try a wider range if none match.</p>}</div>}
             {!loading && articles.length > 0 && visibleArticles.length === 0 && <p className="rounded-xl border border-border p-8 text-center text-sm text-muted-foreground">Turn on at least one impact filter to see matching stories.</p>}
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {visibleArticles.map((article) => {
@@ -230,7 +236,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
                 return <article key={article.id} className={cn("rounded-xl border border-l-4 border-border bg-card p-4 transition-colors hover:bg-muted/20", article.impact === "critical" ? "border-l-red-500" : article.impact === "medium" ? "border-l-amber-500" : "border-l-sky-500")}>
                   <div className="flex items-start gap-2.5"><Icon size={16} className={cn("mt-0.5 shrink-0", config.tone.split(" ")[0])} /><div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold leading-snug">{article.title}</h3><span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase", config.tone)}>{config.label}</span></div>
-                    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground"><span>{article.publisher}</span><span>·</span><span>{article.category}</span>{article.publishedAt && <><span>·</span><span>{new Date(article.publishedAt).toLocaleString()}</span></>}</div>
+                    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground"><span>{article.publisher}</span><span>·</span><span>{article.category}</span>{article.displayDate && <><span>·</span><span>{article.dateLabel} {new Date(article.displayDate).toLocaleString()}</span></>}</div>
                     <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{article.summary}</p>
                     <p className="mt-2 text-xs text-foreground/80"><CheckCircle2 size={13} className="mr-1.5 inline text-primary" />{article.relevanceExplanation}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">{article.tags.slice(0, 5).map((tag) => <span key={tag} className="rounded-full border border-border px-2 py-0.5 text-[10px] text-muted-foreground">#{tag}</span>)}<a href={article.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"><ExternalLink size={12} />Source</a></div>

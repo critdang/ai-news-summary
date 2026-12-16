@@ -91,8 +91,9 @@ externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
    the session user, calls the configured provider, validates the response,
    then stores summary, relevance, tags, and processing state.
 4. **Briefing:** `/api/briefing` accepts bounded time/category selections or a
-   URL. It fetches/scrapes through server-side code, uses the AI provider, and
-   returns results. Briefing history is not persisted.
+   URL. It refreshes selected feeds, queries every matching article (using RSS
+   publication, GitHub update, or first-received dates), summarizes them in
+   bounded AI batches, and returns results. Briefing history is not persisted.
 5. **GitHub Projects:** authenticated connector sync → fixed GitHub REST
    Search API host → normalized public repository metadata → user-owned
    `Project` and UTC-dated metric snapshot records. `GITHUB_TOKEN` is optional

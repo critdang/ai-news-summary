@@ -37,8 +37,10 @@ briefings. Store `GEMINI_API_KEY` and `GROQ_API_KEY` as Vercel server environmen
 variables, not Actions secrets. Settings checks provider authentication and
 lists the models available to that account. If the selected service is not
 configured or a request fails, another configured provider may be tried. Daily
-briefings are generated on demand from at most 50 articles and are not persisted
-as briefing history in this phase.
+briefings are generated on demand from all articles matching the selected time
+range and categories, using multiple bounded AI batches. They are not persisted
+as briefing history in this phase; provider usage depends on the number of
+matching articles.
 
 The schedule is UTC and execution timing depends on the Vercel plan. Local
 manual ingestion uses `npm run ingest` and the same database/worker limits.

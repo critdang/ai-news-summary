@@ -6,7 +6,6 @@ import { briefingImpact } from "@/lib/briefing";
 import { resolveAIModel } from "@/lib/preferences";
 import { parseFeed } from "@/lib/rss/parser";
 import { canonicalizeUrl } from "@/lib/urlUtils";
-import { allocateSourceArticleLimits } from "@/lib/sourceLimits";
 import { scrapeArticle } from "@/lib/rss/scraper";
 import { validateFeedUrl } from "@/lib/utils/url-validator";
 import * as cheerio from "cheerio";
@@ -17,15 +16,12 @@ import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/gi
 export const maxDuration = 60;
 
 const ALLOWED_HOURS = new Set([12, 24, 48, 72, 168]);
-const MAX_BRIEFING_ARTICLES = 50;
 const FEED_FETCH_CONCURRENCY = 4;
-const MAX_FEED_ARTICLES = 50;
 
 type BriefingSource = {
   id: string;
   title: string;
   url: string;
-  maxArticlesPerRun: number | null;
   category: { name: string };
 };
 
@@ -72,20 +68,25 @@ async function updateSourceHealth(sourceId: string, error?: string) {
   ]);
 }
 
-async function fetchSelectedSources(sources: BriefingSource[], totalLimit: number, enableGitHubEnrichment: boolean) {
-  const allocations = allocateSourceArticleLimits(sources, totalLimit);
-  const eligibleSources = sources.filter((source) => (allocations.get(source.id) ?? 0) > 0);
+async function fetchSelectedSources(
+  sources: BriefingSource[],
+  cutoff: Date,
+  now: Date,
+  enableGitHubEnrichment: boolean
+) {
+  const eligibleSources = sources;
   const fetched = await mapWithConcurrency(eligibleSources, FEED_FETCH_CONCURRENCY, async (source) => {
     try {
       const feed = await parseFeed(source.url);
       await updateSourceHealth(source.id);
-      const limit = Math.min(allocations.get(source.id) ?? 0, MAX_FEED_ARTICLES);
       const candidates: Array<{
         canonicalUrl: string; title: string; url: string; excerpt: string | null; summary: string | null;
-        publishedAt: Date | null; sourceId: string; githubStars: number | null; githubForks: number | null; githubTopics: string[];
+        publishedAt: Date | null; sourceId: string; githubStars: number | null; githubForks: number | null;
+        githubTopics: string[]; githubUpdatedAt: Date | null;
       }> = [];
       let githubLookups = 0;
-      for (const item of feed.items.slice(0, limit)) {
+      for (const item of feed.items) {
+        if (item.publishedAt && (item.publishedAt < cutoff || item.publishedAt > now)) continue;
         const canonicalUrl = canonicalizeUrl(item.url);
         if (!canonicalUrl) continue;
         const excerpt = item.content || item.summary || null;
@@ -105,6 +106,7 @@ async function fetchSelectedSources(sources: BriefingSource[], totalLimit: numbe
           githubStars: github?.stars ?? null,
           githubForks: github?.forks ?? null,
           githubTopics: github?.topics ?? [],
+          githubUpdatedAt: github?.updatedAt ?? null,
         });
       }
       return { source, itemCount: feed.items.length, candidates, error: null };
@@ -137,6 +139,7 @@ async function fetchSelectedSources(sources: BriefingSource[], totalLimit: numbe
           githubStars: candidate.githubStars,
           githubForks: candidate.githubForks,
           githubTopics: candidate.githubTopics,
+          githubUpdatedAt: candidate.githubUpdatedAt,
         })),
         skipDuplicates: true,
       })
@@ -202,7 +205,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           url: requestedUrl,
           publisher: parsedUrl.hostname,
           category: "From URL",
-          publishedAt: null,
+          displayDate: null,
+          dateLabel: "Published",
           summary: outcome.result.summary,
           relevanceScore: outcome.result.relevanceScore,
           relevanceExplanation: outcome.result.relevanceExplanation,
@@ -229,8 +233,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - hours * 60 * 60 * 1000);
     const [preferences, configuredSources] = await Promise.all([
-      prisma.userPreference.findUnique({ where: { userId }, select: { language: true, aiProvider: true, aiModel: true, maxArticlesPerSource: true, githubEnrichmentEnabled: true } }),
+      prisma.userPreference.findUnique({ where: { userId }, select: { language: true, aiProvider: true, aiModel: true, githubEnrichmentEnabled: true } }),
       prisma.source.findMany({
         where: { userId, ...(categories.length ? { category: { name: { in: categories as string[] } } } : {}) },
         include: { category: { select: { name: true } } },
@@ -239,19 +245,31 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ]);
     const refresh = await fetchSelectedSources(
       configuredSources as BriefingSource[],
-      Math.min(MAX_FEED_ARTICLES, preferences?.maxArticlesPerSource || Number(process.env.MAX_ARTICLES_PER_RUN) || 50),
+      cutoff,
+      now,
       preferences?.githubEnrichmentEnabled ?? true,
     );
+    const queryNow = new Date();
+    const queryCutoff = new Date(queryNow.getTime() - hours * 60 * 60 * 1000);
 
-    const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
     const articles = await prisma.article.findMany({
       where: {
-        source: { userId },
-        publishedAt: { gte: cutoff },
-        ...(categories.length ? { source: { category: { name: { in: categories as string[] } } } } : {}),
+        source: {
+          userId,
+          ...(categories.length ? { category: { name: { in: categories as string[] } } } : {}),
+        },
+        OR: [
+          { publishedAt: { gte: queryCutoff, lte: queryNow } },
+          { publishedAt: null, githubUpdatedAt: { gte: queryCutoff, lte: queryNow } },
+          { publishedAt: null, githubUpdatedAt: null, firstSeenAt: { gte: queryCutoff, lte: queryNow } },
+        ],
       },
-      orderBy: [{ relevanceScore: "desc" }, { publishedAt: "desc" }],
-      take: MAX_BRIEFING_ARTICLES,
+      orderBy: [
+        { relevanceScore: "desc" },
+        { publishedAt: "desc" },
+        { githubUpdatedAt: "desc" },
+        { firstSeenAt: "desc" },
+      ],
       select: {
         id: true,
         title: true,
@@ -261,20 +279,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         summary: true,
         aiSummary: true,
         publishedAt: true,
+        githubUpdatedAt: true,
+        firstSeenAt: true,
         relevanceScore: true,
         tags: true,
         source: { select: { title: true, category: { select: { name: true } } } },
       },
     });
     if (articles.length === 0) {
-      return NextResponse.json({ data: [], scanned: 0, hours, refresh });
+      return NextResponse.json({ data: [], scanned: 0, summarized: 0, hours, refresh, truncated: false, omitted: 0 });
     }
 
     const inputs: BatchArticleInput[] = articles.map((article) => ({
       canonicalUrl: article.canonicalUrl,
       title: article.title,
       publisher: article.source.title,
-      publishedAt: article.publishedAt?.toISOString() ?? null,
+      publishedAt: (article.publishedAt ?? article.githubUpdatedAt ?? article.firstSeenAt).toISOString(),
       excerpt: article.excerpt || article.summary || article.aiSummary || null,
       category: article.source.category.name,
     }));
@@ -284,7 +304,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       maxExcerptChars: 1_200,
     });
     const provider = await providerSelection(userId, preferences);
-    const batches = prepared.batches.slice(0, 4);
+    const batches = prepared.batches;
     const responses = await mapWithConcurrency(batches, 2, (batch) =>
       summarizeBatch(batch, preferences?.language || process.env.DEFAULT_LANGUAGE || "vi", provider)
     );
@@ -300,7 +320,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         url: article.url,
         publisher: article.source.title,
         category: article.source.category.name,
-        publishedAt: article.publishedAt,
+        displayDate: (article.publishedAt ?? article.githubUpdatedAt ?? article.firstSeenAt).toISOString(),
+        dateLabel: article.publishedAt ? "Published" : article.githubUpdatedAt ? "Updated" : "Received",
         summary: summary.summary,
         relevanceScore: summary.relevanceScore,
         relevanceExplanation: summary.relevanceExplanation,
@@ -315,13 +336,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         scanned: articles.length,
       }, { status: 502 });
     }
+    const omitted = articles.length - data.length;
     return NextResponse.json({
       data,
       scanned: articles.length,
       summarized: data.length,
       hours,
       refresh,
-      truncated: articles.length > batches.reduce((sum, batch) => sum + batch.length, 0) || prepared.skipped.length > 0,
+      truncated: omitted > 0,
+      omitted,
       provider: responses.find((response) => response)?.provider ?? null,
       model: responses.find((response) => response)?.model ?? null,
     });

@@ -5,6 +5,9 @@ const scriptSource = process.env.NODE_ENV === "development"
   : "'self' 'unsafe-inline'";
 
 const nextConfig: NextConfig = {
+  experimental: {
+    agentUpgrade: "security",
+  },
   output: "standalone",
   serverExternalPackages: ["pg", "@prisma/client", "@prisma/adapter-pg"],
   images: {

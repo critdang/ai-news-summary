@@ -16,7 +16,8 @@ for provenance.
   bookmarks/notes, keyboard navigation, feed health, and run diagnostics.
 - RSS ingestion stores article metadata and publisher excerpts; article AI
   summaries are generated on request. Daily Briefing is generated on request
-  from recent feeds/articles or a submitted article URL, and is not archived.
+  for all saved-feed articles matching the selected time/category range (or a
+  submitted article URL), and is not archived.
 - Settings for summary language, AI provider/model and credentials, retention,
   ingestion frequency/budget, and GitHub RSS enrichment.
 - Discover → Projects searches public GitHub repositories and stores project
