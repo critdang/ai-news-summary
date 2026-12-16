@@ -32,6 +32,11 @@ jest.mock("@/lib/prisma", () => ({
   },
 }));
 
+jest.mock("@/lib/githubRssEnrichment", () => ({
+  extractGitHubRepository: jest.fn(),
+  fetchGitHubRepositoryMetadata: jest.fn(),
+}));
+
 // Mock the RSS parser to avoid real DNS/HTTP calls.
 const mockParsedFeed = {
   title: "Example Feed",
@@ -57,6 +62,7 @@ jest.mock("@/lib/rss/parser", () => ({
 
 import { parseFeed } from "@/lib/rss/parser";
 import { canonicalizeUrl } from "@/lib/urlUtils";
+import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/githubRssEnrichment";
 
 const mockPrisma = prisma as unknown as {
   source: { update: jest.Mock; findMany: jest.Mock };
@@ -74,10 +80,14 @@ const mockPrisma = prisma as unknown as {
 };
 
 const mockParseFeed = parseFeed as jest.Mock;
+const mockExtractGitHubRepository = extractGitHubRepository as jest.Mock;
+const mockFetchGitHubRepositoryMetadata = fetchGitHubRepositoryMetadata as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockParseFeed.mockResolvedValue(mockParsedFeed);
+  mockExtractGitHubRepository.mockReturnValue(null);
+  mockFetchGitHubRepositoryMetadata.mockResolvedValue(null);
 
   // Default: no existing articles (all new).
   mockPrisma.article.findMany.mockResolvedValue([]);
@@ -154,6 +164,32 @@ describe("fetchSourceCandidates — normalization", () => {
     mockPrisma.feedHealth.findUnique.mockResolvedValue({ sourceId: "src_1", consecutiveFailures: 3 });
     await fetchSourceCandidates(source, 10);
     expect(mockPrisma.feedHealth.update).toHaveBeenCalled();
+  });
+
+  it("includes GitHub's last-updated date when the RSS item has no publication date", async () => {
+    const updatedAt = new Date("2026-12-15T10:20:30Z");
+    mockParseFeed.mockResolvedValue({
+      ...mockParsedFeed,
+      items: [{
+        ...mockParsedFeed.items[0],
+        title: "owner/repo",
+        url: "https://github.com/owner/repo",
+        publishedAt: null,
+      }],
+    });
+    mockExtractGitHubRepository.mockReturnValue("owner/repo");
+    mockFetchGitHubRepositoryMetadata.mockResolvedValue({
+      fullName: "owner/repo",
+      stars: 12,
+      forks: 3,
+      topics: ["news"],
+      updatedAt,
+    });
+
+    const result = await fetchSourceCandidates(source, 10, { enableGitHubEnrichment: true });
+
+    expect(result.candidates[0].publishedAt).toBeNull();
+    expect(result.candidates[0].githubUpdatedAt).toEqual(updatedAt);
   });
 });
 

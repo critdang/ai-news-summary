@@ -69,8 +69,9 @@ type Article = {
   relevanceScore: number | null;
   relevanceExplanation: string | null;
   processingStatus: string;
-  publishedAt: Date | null;
-  firstSeenAt: Date;
+  publishedAt: Date | string | null;
+  githubUpdatedAt: Date | string | null;
+  firstSeenAt: Date | string;
   source: { id: string; title: string; url: string; category: string; categoryColor: string | null } | null;
   tags: string[];
   bookmarked: boolean;
@@ -117,6 +118,7 @@ function ArticleReaderPanel({
 }) {
   const [fullText, setFullText] = useState<string | null>(null);
   const [loadingFullText, setLoadingFullText] = useState(false);
+  const dateInfo = article ? articleDate(article) : null;
   const loadFullText = async () => {
     if (!article || loadingFullText) return;
     setLoadingFullText(true);
@@ -155,13 +157,13 @@ function ArticleReaderPanel({
             <Badge variant="outline" className="gap-1 border-current/25" style={{ color: article.source?.categoryColor || folderColor(article.source?.category || "Other") }}>
               <FolderOpen size={11} />{article.source?.category || "Other"}
             </Badge>
-        <span className="inline-flex items-center gap-1" title={`Published: ${formatDateTime(article.publishedAt)}`}><Clock size={11} />Published {formatDateTime(article.publishedAt)}</span>
-        <span className="inline-flex items-center gap-1" title={`Received: ${formatDateTime(article.firstSeenAt)}`}><Rss size={11} />Received {formatDateTime(article.firstSeenAt)}</span>
+        <span className="inline-flex items-center gap-1" title={`${dateInfo?.label}: ${formatDateTime(dateInfo?.date ?? null)}`}><Clock size={11} />{dateInfo?.label} {formatDateTime(dateInfo?.date ?? null)}</span>
+        {dateInfo?.label !== "Received" && <span className="inline-flex items-center gap-1" title={`Received: ${formatDateTime(article.firstSeenAt)}`}><Rss size={11} />Received {formatDateTime(article.firstSeenAt)}</span>}
         {article.relevanceScore != null && <span>Relevance {article.relevanceScore}/10</span>}
       </div>
       <Button onClick={onSummarize} disabled={summaryLoading || Boolean(article.aiSummary)} className="w-full">
         {summaryLoading ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Sparkles size={14} className="mr-2" />}
-        {article.aiSummary ? "AI summary ready" : summaryLoading ? "Generating summary…" : "Generate AI summary"}
+        {article.aiSummary ? "AI summary ready" : summaryLoading ? "Generating summary…" : article.processingStatus === "failed" ? "Retry AI summary" : "Generate AI summary"}
       </Button>
       {summaryError && <p role="alert" className="text-xs text-destructive">{summaryError}</p>}
       {article.aiSummary && <section className="rounded-xl border border-primary/30 bg-primary/5 p-4"><h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />AI Summary</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{article.aiSummary}</p>{article.relevanceExplanation && <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-muted-foreground">{article.relevanceExplanation}</p>}</section>}
@@ -181,7 +183,13 @@ function ArticleReaderPanel({
   );
 }
 
-function formatDateTime(date: Date | null): string {
+function articleDate(article: Pick<Article, "publishedAt" | "githubUpdatedAt" | "firstSeenAt">): { label: string; date: Date | string } {
+  if (article.publishedAt) return { label: "Published", date: article.publishedAt };
+  if (article.githubUpdatedAt) return { label: "Updated", date: article.githubUpdatedAt };
+  return { label: "Received", date: article.firstSeenAt };
+}
+
+function formatDateTime(date: Date | string | null): string {
   if (!date) return "date unavailable";
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
@@ -189,7 +197,7 @@ function formatDateTime(date: Date | null): string {
   }).format(new Date(date));
 }
 
-function formatDate(date: Date | null): string {
+function formatDate(date: Date | string | null): string {
   if (!date) return "date unavailable";
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(date));
 }
@@ -206,6 +214,7 @@ const ArticleItem = memo(function ArticleItem({
   onBookmark: (id: string) => void;
 }) {
   const githubTopics = article.githubTopics ?? [];
+  const dateInfo = articleDate(article);
   const handleBookmark = (e: React.MouseEvent) => {
     e.stopPropagation();
     onBookmark(article.id);
@@ -238,8 +247,8 @@ const ArticleItem = memo(function ArticleItem({
               {article.source.category}
             </Badge>
           )}
-          <span className="inline-flex items-center gap-1" title={`Published ${formatPublishedDate(article.publishedAt)}`}>
-            <Clock size={10} /> Published {formatPublishedDate(article.publishedAt)}
+          <span className="inline-flex items-center gap-1" title={`${dateInfo.label} ${formatPublishedDate(dateInfo.date)}`}>
+            <Clock size={10} /> {dateInfo.label} {formatPublishedDate(dateInfo.date)}
           </span>
           {article.processingStatus === "failed" && (
             <span className="text-destructive">Lỗi AI</span>
@@ -262,7 +271,7 @@ const ArticleItem = memo(function ArticleItem({
         )}
         <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
           <span className="min-w-0 truncate max-w-[145px]">{article.source?.title || "Nguồn không xác định"}</span>
-          <span className="shrink-0" title={`Received ${formatDateTime(article.firstSeenAt)}`}>Received {formatDate(article.firstSeenAt)}</span>
+          {dateInfo.label !== "Received" && <span className="shrink-0" title={`Received ${formatDateTime(article.firstSeenAt)}`}>Received {formatDate(article.firstSeenAt)}</span>}
           <div className="flex items-center gap-1.5">
             <button
               onClick={handleBookmark}
@@ -455,7 +464,13 @@ export default function ReaderPage() {
     try {
       const response = await fetch(`/api/articles/${selectedArticle.id}/summarize`, { method: "POST" });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Could not summarize article");
+      if (!response.ok) {
+        if (response.status === 502) {
+          setSelectedArticle((current) => current?.id === selectedArticle.id ? { ...current, processingStatus: "failed" } : current);
+          setArticles((current) => current.map((article) => article.id === selectedArticle.id ? { ...article, processingStatus: "failed" } : article));
+        }
+        throw new Error(body.error || "Could not summarize article");
+      }
       const data = body.data;
       setSelectedArticle((current) => current?.id === selectedArticle.id
         ? { ...current, aiSummary: data.summary, relevanceScore: data.relevanceScore ?? current.relevanceScore, relevanceExplanation: data.relevanceExplanation ?? current.relevanceExplanation, processingStatus: "completed" }

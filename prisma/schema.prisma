@@ -73,6 +73,7 @@ model Article {
   githubStars          Int?
   githubForks          Int?
   githubTopics         String[]  @default([])
+  githubUpdatedAt      DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 

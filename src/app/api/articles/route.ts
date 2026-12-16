@@ -110,6 +110,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       relevanceExplanation: a.relevanceExplanation,
       processingStatus: a.processingStatus,
       publishedAt: a.publishedAt,
+      githubUpdatedAt: a.githubUpdatedAt,
       firstSeenAt: a.firstSeenAt,
       source: a.source
         ? { ...a.source, category: a.source.category.name, categoryColor: a.source.category.color }

@@ -47,6 +47,7 @@ export async function GET(
       relevanceExplanation: article.relevanceExplanation,
       processingStatus: article.processingStatus,
       publishedAt: article.publishedAt,
+      githubUpdatedAt: article.githubUpdatedAt,
       firstSeenAt: article.firstSeenAt,
       source: article.source
         ? { ...article.source, category: article.source.category.name }

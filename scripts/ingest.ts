@@ -57,6 +57,7 @@ interface ArticleCandidate {
   githubStars: number | null;
   githubForks: number | null;
   githubTopics: string[];
+  githubUpdatedAt: Date | null;
 }
 
 interface SourceFetchResult {
@@ -182,6 +183,7 @@ export async function fetchSourceCandidates(
       githubStars: github?.stars ?? null,
       githubForks: github?.forks ?? null,
       githubTopics: github?.topics ?? [],
+      githubUpdatedAt: github?.updatedAt ?? null,
     });
   }
 
@@ -363,6 +365,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
         githubStars: candidate.githubStars,
         githubForks: candidate.githubForks,
         githubTopics: candidate.githubTopics,
+        ...(candidate.githubUpdatedAt ? { githubUpdatedAt: candidate.githubUpdatedAt } : {}),
       },
     });
   });
@@ -382,6 +385,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
         githubStars: candidate.githubStars,
         githubForks: candidate.githubForks,
         githubTopics: candidate.githubTopics,
+        githubUpdatedAt: candidate.githubUpdatedAt,
       })),
       skipDuplicates: true,
     });

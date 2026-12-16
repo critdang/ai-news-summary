@@ -3,6 +3,7 @@ export type GitHubRepositoryMetadata = {
   stars: number;
   forks: number;
   topics: string[];
+  updatedAt: Date | null;
 };
 
 type GitHubRepositoryPayload = {
@@ -10,10 +11,17 @@ type GitHubRepositoryPayload = {
   stargazers_count?: unknown;
   forks_count?: unknown;
   topics?: unknown;
+  updated_at?: unknown;
 };
 
 const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const RESERVED_PATHS = new Set(["about", "collections", "events", "explore", "features", "login", "marketplace", "new", "organizations", "pricing", "settings", "sponsors", "topics", "trending"]);
+
+function parseGitHubDate(value: unknown): Date | null {
+  if (typeof value !== "string") return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 /** Finds the first public GitHub owner/repository reference in an RSS item. */
 export function extractGitHubRepository(...values: Array<string | null | undefined>): string | null {
@@ -60,6 +68,7 @@ export async function fetchGitHubRepositoryMetadata(fullName: string): Promise<G
       stars: Math.max(0, Number.isSafeInteger(payload.stargazers_count) ? payload.stargazers_count as number : 0),
       forks: Math.max(0, Number.isSafeInteger(payload.forks_count) ? payload.forks_count as number : 0),
       topics: Array.isArray(payload.topics) ? payload.topics.filter((topic): topic is string => typeof topic === "string").slice(0, 12) : [],
+      updatedAt: parseGitHubDate(payload.updated_at),
     };
   } catch {
     // Metadata is optional. An API failure must never fail RSS ingestion.

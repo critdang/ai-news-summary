@@ -39,13 +39,29 @@ export async function POST(
       select: { language: true, aiProvider: true, aiModel: true },
     });
     const apiKeys = await getUserProviderKeys(userId);
-    const outcome = await summarizeArticle(
-      article.title,
-      article.excerpt || article.summary || null,
-      preference?.language || process.env.DEFAULT_LANGUAGE || "vi",
-      { ...selectionForPreference(preference), apiKeys }
-    );
-    if (!outcome) return NextResponse.json({ error: "AI providers could not summarize this article" }, { status: 502 });
+    let outcome: Awaited<ReturnType<typeof summarizeArticle>>;
+    try {
+      outcome = await summarizeArticle(
+        article.title,
+        article.excerpt || article.summary || null,
+        preference?.language || process.env.DEFAULT_LANGUAGE || "vi",
+        { ...selectionForPreference(preference), apiKeys }
+      );
+    } catch (error) {
+      console.error("AI provider failed to summarize article:", error);
+      await prisma.article.updateMany({
+        where: { id: article.id, aiSummary: null, source: { userId } },
+        data: { processingStatus: "failed" },
+      });
+      return NextResponse.json({ error: "AI providers could not summarize this article" }, { status: 502 });
+    }
+    if (!outcome) {
+      await prisma.article.updateMany({
+        where: { id: article.id, aiSummary: null, source: { userId } },
+        data: { processingStatus: "failed" },
+      });
+      return NextResponse.json({ error: "AI providers could not summarize this article" }, { status: 502 });
+    }
 
     const saved = await prisma.article.updateMany({
       where: { id: article.id, aiSummary: null, source: { userId } },
