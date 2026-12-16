@@ -53,6 +53,9 @@ The root is the Next.js application root. The main UI routes include `/`,
   metadata, bounded publisher excerpts, and optional featured-image URLs, and
   records run/feed-health results. Individual feed failures do not stop other
   feeds. This path does not call AI.
+- **GitHub Blog:** Section RSS aliases normalize to one canonical per-user
+  source. The reader filters its articles into topic views using permalink paths;
+  articles stay stored once under the canonical source.
 - **Retention:** `scripts/cleanup.ts` is used by local cleanup and
   `/api/cron/cleanup`. The Cron route applies cleanup; local invocation previews
   unless `--apply` is passed. Eligibility preserves bookmarks and notes.

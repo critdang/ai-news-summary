@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { validateFeedUrl } from "@/lib/utils/url-validator";
 import { categorySlug } from "@/lib/categoryUtils";
 import { authenticatedUser } from "@/lib/api-auth";
+import { GITHUB_BLOG_FEED, isGitHubBlogFeedUrl } from "@/lib/githubBlogFeeds";
 
 export async function GET(): Promise<NextResponse> {
   try {
@@ -61,14 +62,22 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const cat = typeof category === "string" ? category.trim().slice(0, 100) : "Uncategorized";
-    const sourceUrl = url.trim();
-    const sourceTitle = typeof title === "string" && title.trim()
-      ? title.trim().slice(0, 200)
-      : sourceUrl;
+    const requestedUrl = url.trim();
+    const isGitHubBlogFeed = isGitHubBlogFeedUrl(requestedUrl);
+    const sourceUrl = isGitHubBlogFeed ? GITHUB_BLOG_FEED.url : requestedUrl;
+    const cat = isGitHubBlogFeed
+      ? GITHUB_BLOG_FEED.category
+      : typeof category === "string" ? category.trim().slice(0, 100) : "Uncategorized";
+    const sourceTitle = isGitHubBlogFeed
+      ? GITHUB_BLOG_FEED.title
+      : typeof title === "string" && title.trim()
+        ? title.trim().slice(0, 200)
+        : sourceUrl;
 
-    // Idempotent: if a source with this URL already exists, return it.
-    const existing = await prisma.source.findFirst({ where: { url: sourceUrl, userId } });
+    // All GitHub Blog section feeds redirect to one feed; preserve one source per user.
+    const existing = isGitHubBlogFeed
+      ? (await prisma.source.findMany({ where: { userId } })).find((source) => isGitHubBlogFeedUrl(source.url))
+      : await prisma.source.findFirst({ where: { url: sourceUrl, userId } });
     if (existing) {
       return NextResponse.json({ data: existing }, { status: 200 });
     }

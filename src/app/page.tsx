@@ -58,6 +58,10 @@ import {
   sanitizeRssHtml,
 } from "@/lib/rss/displayContent";
 import { normalizeRssImageUrl, rssImageUrl } from "@/lib/rss/imageUrl";
+import {
+  GITHUB_BLOG_TOPICS,
+  isGitHubBlogFeedUrl,
+} from "@/lib/githubBlogFeeds";
 import BriefingPage from "@/app/briefing/page";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { toast } from "sonner";
@@ -84,6 +88,7 @@ type Article = {
   githubStars: number | null;
   githubForks: number | null;
   githubTopics: string[];
+  githubBlogTopics: string[];
   createdAt: Date;
   updatedAt: Date;
 };
@@ -190,6 +195,13 @@ function ArticleReaderPanel({
             {article.githubStars != null && <Badge variant="outline">★ {article.githubStars.toLocaleString()}</Badge>}
             {article.githubForks != null && <Badge variant="outline">⑂ {article.githubForks.toLocaleString()}</Badge>}
           </div>
+          {article.githubBlogTopics.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {article.githubBlogTopics.map((topic) => (
+                <Badge key={topic} variant="outline" className="border-primary/20 bg-primary/5 text-primary">{topic}</Badge>
+              ))}
+            </div>
+          )}
         </div>
       </header>
       <Button onClick={onSummarize} disabled={summaryLoading || Boolean(article.aiSummary)} className="w-full">
@@ -262,6 +274,7 @@ const ArticleItem = memo(function ArticleItem({
   onBookmark: (id: string) => void;
 }) {
   const githubTopics = article.githubTopics ?? [];
+  const blogTopics = article.githubBlogTopics ?? [];
   const dateInfo = articleDate(article);
   const imageUrl = normalizeRssImageUrl(article.imageUrl, article.url)
     || rssImageUrl(article.excerpt || article.summary, article.url);
@@ -327,11 +340,12 @@ const ArticleItem = memo(function ArticleItem({
             {rssPlainText(article.summary || article.excerpt)}
           </p>
         )}
-        {(article.githubStars != null || article.githubForks != null || githubTopics.length > 0) && (
+        {(article.githubStars != null || article.githubForks != null || githubTopics.length > 0 || blogTopics.length > 0) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {article.githubStars != null && <span className="rounded-full border border-amber-500/20 bg-amber-500/5 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300" title="GitHub stars">★ {article.githubStars.toLocaleString()}</span>}
             {article.githubForks != null && <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground" title="GitHub forks">⑂ {article.githubForks.toLocaleString()}</span>}
             {githubTopics.slice(0, 2).map((topic) => <span key={topic} className="max-w-32 truncate rounded-full border border-primary/15 bg-primary/5 px-2 py-0.5 text-[10px] text-primary" title={topic}>{topic}</span>)}
+            {blogTopics.slice(0, 2).map((topic) => <span key={topic} className="max-w-40 truncate rounded-full border border-primary/15 bg-primary/5 px-2 py-0.5 text-[10px] text-primary" title={topic}>{topic}</span>)}
           </div>
         )}
         <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[10px] text-muted-foreground">
@@ -384,6 +398,7 @@ export default function ReaderPage() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [sourceFilterId, setSourceFilterId] = useState("");
+  const [githubTopicFilter, setGitHubTopicFilter] = useState("");
   const [bookmarkFilter, setBookmarkFilter] = useState("all"); // all | bookmarked | unbookmarked
   const [statusFilter, setStatusFilter] = useState("");
   const [sort, setSort] = useState("publishedAt:desc");
@@ -398,6 +413,10 @@ export default function ReaderPage() {
   const requestIdRef = useRef(0);
 
   const categories = useMemo<CategoryOption[]>(() => groupSourcesByCategory(sources), [sources]);
+  const githubBlogSource = useMemo(
+    () => sources.find((source) => isGitHubBlogFeedUrl(source.url)) ?? null,
+    [sources]
+  );
 
   const fetchArticles = useCallback(
     async (p: number) => {
@@ -412,6 +431,7 @@ export default function ReaderPage() {
         if (search) params.set("q", search);
         if (categoryFilter) params.set("category", categoryFilter);
         if (sourceFilterId) params.set("sourceId", sourceFilterId);
+        if (githubTopicFilter) params.set("githubTopic", githubTopicFilter);
         if (bookmarkFilter === "bookmarked") params.set("bookmarked", "1");
         else if (bookmarkFilter === "unbookmarked") params.set("bookmarked", "0");
         if (statusFilter) params.set("status", statusFilter);
@@ -433,7 +453,7 @@ export default function ReaderPage() {
         if (requestIdRef.current === reqId) setLoading(false);
       }
     },
-    [search, categoryFilter, sourceFilterId, bookmarkFilter, statusFilter, sort]
+    [search, categoryFilter, sourceFilterId, githubTopicFilter, bookmarkFilter, statusFilter, sort]
   );
 
   const fetchSources = useCallback(async () => {
@@ -456,17 +476,26 @@ export default function ReaderPage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchArticles(page);
-  }, [page, search, categoryFilter, sourceFilterId, bookmarkFilter, statusFilter, sort, fetchArticles]);
+  }, [page, search, categoryFilter, sourceFilterId, githubTopicFilter, bookmarkFilter, statusFilter, sort, fetchArticles]);
 
   const handleCategoryChange = useCallback((value: string) => {
     setCategoryFilter(value);
     setSourceFilterId("");
+    setGitHubTopicFilter("");
     setPage(1);
   }, []);
 
   const handleSourceChange = useCallback((source: Source) => {
     setCategoryFilter("");
     setSourceFilterId(source.id);
+    setGitHubTopicFilter("");
+    setPage(1);
+  }, []);
+
+  const handleGitHubTopicChange = useCallback((topic: string, sourceId: string) => {
+    setCategoryFilter("");
+    setSourceFilterId(sourceId);
+    setGitHubTopicFilter(topic);
     setPage(1);
   }, []);
 
@@ -766,6 +795,43 @@ export default function ReaderPage() {
                   )}
                 </div>
               ))}
+              {githubBlogSource && (
+                <section className="mt-4 border-t border-border pt-3">
+                  <h2 className="mb-1 flex items-center gap-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <Rss size={12} />GitHub Blog topics
+                  </h2>
+                  <div className="space-y-0.5">
+                    <button
+                      onClick={() => handleGitHubTopicChange("", githubBlogSource.id)}
+                      aria-pressed={sourceFilterId === githubBlogSource.id && !githubTopicFilter}
+                      className={cn(
+                        "w-full truncate rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                        sourceFilterId === githubBlogSource.id && !githubTopicFilter
+                          ? "bg-primary/10 font-medium text-primary"
+                          : "text-muted-foreground hover:bg-muted"
+                      )}
+                    >
+                      All GitHub Blog
+                    </button>
+                    {GITHUB_BLOG_TOPICS.map((topic) => (
+                      <button
+                        key={topic.id}
+                        onClick={() => handleGitHubTopicChange(topic.id, githubBlogSource.id)}
+                        aria-pressed={sourceFilterId === githubBlogSource.id && githubTopicFilter === topic.id}
+                        title={topic.label}
+                        className={cn(
+                          "w-full truncate rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                          sourceFilterId === githubBlogSource.id && githubTopicFilter === topic.id
+                            ? "bg-primary/10 font-medium text-primary"
+                            : "text-muted-foreground hover:bg-muted"
+                        )}
+                      >
+                        {topic.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
               {sources.length === 0 && (
                 <p className="px-2 py-1 text-[11px] text-muted-foreground/60">Chưa có nguồn</p>
               )}
@@ -819,6 +885,25 @@ export default function ReaderPage() {
                 <option value="">All categories</option>
                 {categories.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}
               </select>
+              {githubBlogSource && (
+                <select
+                  aria-label="Filter by GitHub Blog topic"
+                  value={sourceFilterId === githubBlogSource.id ? githubTopicFilter || "__all_github_blog__" : ""}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      handleGitHubTopicChange(
+                        event.target.value === "__all_github_blog__" ? "" : event.target.value,
+                        githubBlogSource.id
+                      );
+                    }
+                  }}
+                  className="h-10 min-w-0 rounded-md border border-input bg-background px-2 text-xs md:hidden"
+                >
+                  <option value="" disabled>GitHub Blog topics</option>
+                  <option value="__all_github_blog__">All GitHub Blog</option>
+                  {GITHUB_BLOG_TOPICS.map((topic) => <option key={topic.id} value={topic.id}>{topic.label}</option>)}
+                </select>
+              )}
               <Tabs defaultValue="all" className="col-span-2 text-[12px] sm:col-span-1">
                 <TabsList className="w-full gap-1 sm:w-auto">
                   <TabsTrigger
