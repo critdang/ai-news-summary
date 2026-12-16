@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { Sun, Moon, Monitor } from "lucide-react";
 import { useTheme } from "@/lib/hooks/useTheme";
 import { cn } from "@/lib/utils";
@@ -10,8 +11,43 @@ const THEMES = [
   { id: "system" as const, icon: Monitor, label: "System" },
 ];
 
-export function ThemeToggle({ collapsed = false }: { collapsed?: boolean }) {
+export function ThemeToggle({
+  collapsed = false,
+  compact = false,
+}: {
+  collapsed?: boolean;
+  compact?: boolean;
+}) {
   const { theme, setTheme } = useTheme();
+  const systemIsDark = useSyncExternalStore(
+    (onChange) => {
+      const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      mediaQuery.addEventListener("change", onChange);
+      return () => mediaQuery.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+    // Keep the server and initial client HTML identical, then let React update
+    // after hydration with the browser's actual system preference.
+    () => false,
+  );
+
+  if (compact) {
+    // The first client render must match the server. Reading matchMedia here
+    // before hydration creates different button labels/icons on dark systems.
+    const isDark = theme === "dark" || (theme === "system" && systemIsDark);
+    return (
+      <button
+        onClick={() => setTheme(isDark ? "light" : "dark")}
+        className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 text-xs hover:bg-muted transition-colors"
+        title={`Switch to ${isDark ? "light" : "dark"} theme`}
+        aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+        aria-pressed={isDark}
+      >
+        {isDark ? <Sun size={14} /> : <Moon size={14} />}
+        <span className="hidden sm:inline">Theme</span>
+      </button>
+    );
+  }
 
   if (collapsed) {
     // Cycle through themes on click

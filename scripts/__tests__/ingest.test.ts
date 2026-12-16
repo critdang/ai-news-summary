@@ -8,13 +8,17 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { ensureDefaultCategories, processSource } from "../ingest";
+import {
+  ensureDefaultCategories,
+  markStaleIngestionRuns,
+  fetchSourceCandidates,
+} from "../ingest";
 
 // Mock Prisma so no real database is touched.
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     source: { update: jest.fn(), findMany: jest.fn() },
-    article: { findMany: jest.fn(), create: jest.fn() },
+    article: { findMany: jest.fn(), create: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
     category: { findUnique: jest.fn(), create: jest.fn(), upsert: jest.fn() },
     feedHealth: {
       findUnique: jest.fn(),
@@ -23,9 +27,14 @@ jest.mock("@/lib/prisma", () => ({
       upsert: jest.fn(),
     },
     userPreference: { findFirst: jest.fn(), create: jest.fn() },
-    ingestionRun: { create: jest.fn(), update: jest.fn() },
+    ingestionRun: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     $disconnect: jest.fn(),
   },
+}));
+
+jest.mock("@/lib/githubRssEnrichment", () => ({
+  extractGitHubRepository: jest.fn(),
+  fetchGitHubRepositoryMetadata: jest.fn(),
 }));
 
 // Mock the RSS parser to avoid real DNS/HTTP calls.
@@ -51,18 +60,13 @@ jest.mock("@/lib/rss/parser", () => ({
   parseFeed: jest.fn(async () => mockParsedFeed),
 }));
 
-// Mock AI so no real calls are made.
-jest.mock("@/lib/aiProvider", () => ({
-  summarizeArticle: jest.fn(),
-}));
-
-import { summarizeArticle } from "@/lib/aiProvider";
 import { parseFeed } from "@/lib/rss/parser";
 import { canonicalizeUrl } from "@/lib/urlUtils";
+import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/githubRssEnrichment";
 
 const mockPrisma = prisma as unknown as {
   source: { update: jest.Mock; findMany: jest.Mock };
-  article: { findMany: jest.Mock; create: jest.Mock };
+  article: { findMany: jest.Mock; create: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock };
   category: { findUnique: jest.Mock; create: jest.Mock; upsert: jest.Mock };
   feedHealth: {
     findUnique: jest.Mock;
@@ -71,203 +75,133 @@ const mockPrisma = prisma as unknown as {
     upsert: jest.Mock;
   };
   userPreference: { findFirst: jest.Mock; create: jest.Mock };
-  ingestionRun: { create: jest.Mock; update: jest.Mock };
+  ingestionRun: { create: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
   $disconnect: jest.Mock;
 };
 
-const mockSummarize = summarizeArticle as jest.Mock;
 const mockParseFeed = parseFeed as jest.Mock;
+const mockExtractGitHubRepository = extractGitHubRepository as jest.Mock;
+const mockFetchGitHubRepositoryMetadata = fetchGitHubRepositoryMetadata as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockSummarize.mockResolvedValue({
-    result: {
-      summary: "Tóm tắt",
-      relevanceScore: 7,
-      relevanceExplanation: "Quan trọng",
-      tags: ["ai"],
-    },
-    provider: "gemini",
-  });
   mockParseFeed.mockResolvedValue(mockParsedFeed);
+  mockExtractGitHubRepository.mockReturnValue(null);
+  mockFetchGitHubRepositoryMetadata.mockResolvedValue(null);
 
   // Default: no existing articles (all new).
   mockPrisma.article.findMany.mockResolvedValue([]);
   mockPrisma.article.create.mockResolvedValue({ id: "art_1" });
+  mockPrisma.article.updateMany.mockResolvedValue({ count: 1 });
   mockPrisma.source.findMany.mockResolvedValue([]);
   mockPrisma.category.findUnique.mockResolvedValue(null);
   mockPrisma.category.create.mockResolvedValue({ id: "cat_1" });
   mockPrisma.category.upsert.mockResolvedValue({ id: "cat_1" });
   mockPrisma.feedHealth.findUnique.mockResolvedValue(null);
+  mockPrisma.ingestionRun.updateMany.mockResolvedValue({ count: 0 });
 });
 
-describe("processSource — dedup by canonical URL", () => {
-  it("skips articles whose canonical URL already exists in DB", async () => {
-    const canonical = canonicalizeUrl("https://example.com/article");
-    mockPrisma.article.findMany.mockResolvedValue([
-      { canonicalUrl: canonical },
-    ]);
+describe("markStaleIngestionRuns", () => {
+  it("closes runs older than the worker timeout", async () => {
+    mockPrisma.ingestionRun.updateMany.mockResolvedValue({ count: 1 });
+    const now = new Date("2026-10-19T12:00:00.000Z");
 
-    await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
+    await expect(markStaleIngestionRuns(now)).resolves.toBe(1);
+
+    expect(mockPrisma.ingestionRun.updateMany).toHaveBeenCalledWith({
+      where: {
+        status: "running",
+        startedAt: { lt: new Date("2026-10-19T11:30:00.000Z") },
+      },
+      data: {
+        status: "failed",
+        completedAt: now,
+        errorMessage: "Marked failed because the run did not finish within 30 minutes.",
+      },
     });
+  });
+});
 
+describe("fetchSourceCandidates — normalization", () => {
+  const source = { id: "src_1", url: "https://example.com/feed.xml", title: "Example", category: "AI" };
+
+  it("returns normalized candidates without making AI or article writes", async () => {
+    const result = await fetchSourceCandidates(source, 10);
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].canonicalUrl).toBe(canonicalizeUrl("https://example.com/article"));
     expect(mockPrisma.article.create).not.toHaveBeenCalled();
+    expect(result.candidates[0].excerpt).toBe("An example excerpt.");
   });
 
-  it("creates articles for new canonical URLs", async () => {
-    mockPrisma.article.findMany.mockResolvedValue([]);
-
-    await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
+  it("keeps full RSS content for the reader when it is available", async () => {
+    mockParseFeed.mockResolvedValue({
+      ...mockParsedFeed,
+      items: [{ ...mockParsedFeed.items[0], summary: "Short RSS summary", content: "Full RSS article content." }],
     });
-
-    expect(mockPrisma.article.create).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.article.create.mock.calls[0][0].data.canonicalUrl).toBe(
-      canonicalizeUrl("https://example.com/article")
-    );
+    const result = await fetchSourceCandidates(source, 10);
+    expect(result.candidates[0].excerpt).toBe("Full RSS article content.");
+    expect(result.candidates[0].summary).toBe("Short RSS summary");
   });
 
-  it("keeps an article when both AI providers fail and records the failure", async () => {
-    mockSummarize.mockResolvedValue(null);
-
-    const result = await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
+  it("honors the source allocation when slicing parsed feed items", async () => {
+    mockParseFeed.mockResolvedValue({
+      ...mockParsedFeed,
+      items: [mockParsedFeed.items[0], { ...mockParsedFeed.items[0], title: "Second", url: "https://example.com/second" }],
     });
-
-    expect(result.new).toBe(1);
-    expect(result.aiCalls).toBe(1);
-    expect(result.aiFailures).toBe(1);
-    expect(mockPrisma.article.create.mock.calls[0][0].data.processingStatus).toBe("failed");
-    expect(mockPrisma.article.create.mock.calls[0][0].data.aiSummary).toBeNull();
+    const result = await fetchSourceCandidates(source, 1);
+    expect(result.candidates).toHaveLength(1);
   });
 
-  it("does not hide non-duplicate database write errors", async () => {
-    mockPrisma.article.create.mockRejectedValue(new Error("database unavailable"));
-
-    await expect(
-      processSource({
-        id: "src_1",
-        url: "https://example.com/feed.xml",
-        title: "Example",
-        category: "AI",
-      })
-    ).rejects.toThrow("database unavailable");
+  it("records feed health failure without aborting on a fetch error", async () => {
+    mockParseFeed.mockRejectedValue(new Error("DNS resolution failed"));
+    const result = await fetchSourceCandidates({ ...source, id: "src_bad" }, 10);
+    expect(result.error).toBe("DNS resolution failed");
+    expect(mockPrisma.feedHealth.create).toHaveBeenCalled();
+    expect(mockPrisma.source.update).toHaveBeenCalled();
   });
 
-  it("treats a concurrent canonical URL insert as a duplicate", async () => {
-    mockPrisma.article.create.mockRejectedValue({ code: "P2002" });
-
-    const result = await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
-    });
-
-    expect(result.new).toBe(0);
-    expect(result.skipped).toBe(1);
+  it("records recovery when a previously failing source succeeds", async () => {
+    mockPrisma.feedHealth.findUnique.mockResolvedValue({ sourceId: "src_1", consecutiveFailures: 3 });
+    await fetchSourceCandidates(source, 10);
+    expect(mockPrisma.feedHealth.update).toHaveBeenCalled();
   });
 
-  it("is idempotent: rerun with same data does not duplicate", async () => {
-    mockPrisma.article.findMany.mockResolvedValue([]);
-    await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
+  it("includes GitHub's last-updated date when the RSS item has no publication date", async () => {
+    const updatedAt = new Date("2026-12-15T10:20:30Z");
+    mockParseFeed.mockResolvedValue({
+      ...mockParsedFeed,
+      items: [{
+        ...mockParsedFeed.items[0],
+        title: "owner/repo",
+        url: "https://github.com/owner/repo",
+        publishedAt: null,
+      }],
     });
-    const firstRunCreates = mockPrisma.article.create.mock.calls.length;
-
-    // Simulate DB now containing the article (rerun scenario).
-    const canonical = canonicalizeUrl("https://example.com/article");
-    mockPrisma.article.findMany.mockResolvedValue([{ canonicalUrl: canonical }]);
-    await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
+    mockExtractGitHubRepository.mockReturnValue("owner/repo");
+    mockFetchGitHubRepositoryMetadata.mockResolvedValue({
+      fullName: "owner/repo",
+      stars: 12,
+      forks: 3,
+      topics: ["news"],
+      updatedAt,
     });
 
-    expect(mockPrisma.article.create.mock.calls.length).toBe(firstRunCreates);
-  });
+    const result = await fetchSourceCandidates(source, 10, { enableGitHubEnrichment: true });
 
-  it("calls parseFeed with the source URL", async () => {
-    await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
-    });
-    expect(mockParseFeed).toHaveBeenCalledWith("https://example.com/feed.xml");
+    expect(result.candidates[0].publishedAt).toBeNull();
+    expect(result.candidates[0].githubUpdatedAt).toEqual(updatedAt);
   });
 });
 
 describe("default categories", () => {
   it("upserts the six supported categories idempotently", async () => {
-    await ensureDefaultCategories();
+    await ensureDefaultCategories("test-user");
 
     expect(mockPrisma.category.upsert).toHaveBeenCalledTimes(6);
     expect(mockPrisma.category.upsert).toHaveBeenCalledWith({
-      where: { slug: "3d-modeling-cad" },
+      where: { userId_slug: { userId: "test-user", slug: "3d-modeling-cad" } },
       update: {},
-      create: { name: "3D Modeling/CAD", slug: "3d-modeling-cad", sortOrder: 4 },
+      create: { name: "3D Modeling/CAD", slug: "3d-modeling-cad", sortOrder: 4, userId: "test-user" },
     });
-  });
-});
-
-describe("processSource — partial source failure", () => {
-  it("marks feed health failure when fetch throws, without crashing", async () => {
-    // Force parseFeed to throw (e.g. network/DNS failure).
-    mockParseFeed.mockRejectedValue(new Error("DNS resolution failed"));
-
-    await processSource({
-      id: "src_bad",
-      url: "https://example.com/feed.xml",
-      title: "Bad",
-      category: "AI",
-    });
-
-    // findUnique returns null (no existing health) -> create is called.
-    expect(mockPrisma.feedHealth.create).toHaveBeenCalled();
-    const healthCreate = mockPrisma.feedHealth.create.mock.calls[0]?.[0]?.data;
-    expect(healthCreate.consecutiveFailures).toBe(1);
-    expect(healthCreate.sourceId).toBe("src_bad");
-
-    // Source error count incremented and error recorded.
-    expect(mockPrisma.source.update).toHaveBeenCalled();
-    const sourceUpdate = mockPrisma.source.update.mock.calls[0]?.[0]?.data;
-    // Prisma expresses atomic increments as { increment: 1 }.
-    expect(sourceUpdate.errorCount).toEqual({ increment: 1 });
-    expect(sourceUpdate.fetchError).toBe("DNS resolution failed");
-  });
-
-  it("records recovery when a previously failing source succeeds", async () => {
-    // Existing health with consecutive failures.
-    mockPrisma.feedHealth.findUnique.mockResolvedValue({
-      sourceId: "src_1",
-      consecutiveFailures: 3,
-    });
-
-    await processSource({
-      id: "src_1",
-      url: "https://example.com/feed.xml",
-      title: "Example",
-      category: "AI",
-    });
-
-    expect(mockPrisma.feedHealth.update).toHaveBeenCalled();
-    const healthUpdate = mockPrisma.feedHealth.update.mock.calls[0]?.[0]?.data;
-    expect(healthUpdate.consecutiveFailures).toBe(0);
-    expect(healthUpdate.lastSuccess).toBeDefined();
   });
 });

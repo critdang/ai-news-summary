@@ -6,16 +6,19 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { authenticatedUser } from "@/lib/api-auth";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ): Promise<NextResponse> {
   try {
+    const { userId, response } = await authenticatedUser();
+    if (!userId) return response!;
     const { id } = await params;
 
     const article = await prisma.article.findUnique({
-      where: { id },
+      where: { id, source: { userId } },
       include: {
         source: {
           select: {
@@ -44,6 +47,7 @@ export async function GET(
       relevanceExplanation: article.relevanceExplanation,
       processingStatus: article.processingStatus,
       publishedAt: article.publishedAt,
+      githubUpdatedAt: article.githubUpdatedAt,
       firstSeenAt: article.firstSeenAt,
       source: article.source
         ? { ...article.source, category: article.source.category.name }
@@ -51,6 +55,9 @@ export async function GET(
       tags: article.tags,
       bookmarked: article.bookmarked,
       bookmarkNote: article.bookmarkNote,
+      githubStars: article.githubStars,
+      githubForks: article.githubForks,
+      githubTopics: article.githubTopics,
       createdAt: article.createdAt,
       updatedAt: article.updatedAt,
     });

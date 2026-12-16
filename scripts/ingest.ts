@@ -1,62 +1,71 @@
 /**
  * scripts/ingest.ts
  *
- * Scheduled ingestion worker (run by GitHub Actions, cron + workflow_dispatch).
+ * Scheduled ingestion worker (run by Vercel Cron or the local CLI).
  *
  * For each configured source:
  *   1. Fetch + parse the RSS feed (SSRF-safe via src/lib/rss/parser).
- *   2. Deduplicate by canonical URL (and normalized title/source).
- *   3. For each NEW article: generate an AI summary (Gemini primary, Groq fallback).
- *   4. Persist articles, update Source / FeedHealth / IngestionRun.
+ *   2. Deduplicate by canonical URL.
+ *   3. Persist new article metadata for on-demand summarization in the reader.
+ *   4. Update Source / FeedHealth / IngestionRun diagnostics.
  *
  * Reliability:
  *   - One source failing does NOT abort other sources (partial success).
- *   - One AI provider failing falls back to the next; partial results are kept.
  *   - Runs are idempotent: re-running does not create duplicates.
- *   - Limits articles per source, body/excerpt size, and AI calls per run.
+ *   - Splits the total new-article budget across sources.
  *   - Never retries permanent errors; transient errors get exponential backoff.
  *
- * Secrets (SUPABASE_SERVICE_ROLE_KEY / GEMINI_API_KEY / GROQ_API_KEY) are read
- * from environment only — never logged, never committed.
+ * Database credentials are read from the environment only — never logged,
+ * never committed. This worker does not call AI providers.
  */
 
 import { prisma } from "../src/lib/prisma.ts";
 import { parseFeed } from "../src/lib/rss/parser.ts";
-import { summarizeArticle, type AIResult } from "../src/lib/aiProvider.ts";
 import { canonicalizeUrl } from "../src/lib/urlUtils.ts";
 import { categorySlug, DEFAULT_CATEGORIES } from "../src/lib/categoryUtils.ts";
+import { allocateSourceArticleLimits } from "../src/lib/sourceLimits.ts";
+import { mapWithConcurrency } from "../src/lib/batchProcessing.ts";
+import { isScheduledIngestionDue } from "../src/lib/ingestionSchedule.ts";
+import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "../src/lib/githubRssEnrichment.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
 // ─────────────────────────────────────────────────────────────────────────────
 
-const MAX_ARTICLES_PER_SOURCE = Number(
-  process.env.MAX_ARTICLES_PER_SOURCE
-) || 20;
+const MAX_ARTICLES_PER_RUN = Number(
+  process.env.MAX_ARTICLES_PER_RUN || process.env.MAX_ARTICLES_PER_SOURCE
+) || 50;
+const FEED_FETCH_CONCURRENCY = Math.max(1, Number(process.env.FEED_FETCH_CONCURRENCY) || 4);
 const DEFAULT_LANGUAGE = process.env.DEFAULT_LANGUAGE || "vi";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface SourceResult {
+interface ArticleCandidate {
+  canonicalUrl: string;
+  title: string;
+  publisher: string;
+  publishedAt: string | null;
+  excerpt: string | null;
+  category: string;
+  sourceId: string;
+  url: string;
+  originalTitle: string;
+  summary: string | null;
+  imageUrl: string | null;
+  githubStars: number | null;
+  githubForks: number | null;
+  githubTopics: string[];
+  githubUpdatedAt: Date | null;
+}
+
+interface SourceFetchResult {
   sourceId: string;
   sourceUrl: string;
   fetched: number;
-  new: number;
   skipped: number;
-  aiCalls: number;
-  aiFailures: number;
-  error?: string;
-}
-
-interface RunResult {
-  status: "completed" | "failed" | "partial";
-  sourcesProcessed: number;
-  sourceResults: SourceResult[];
-  totalNew: number;
-  totalAI: number;
-  totalAIFailures: number;
+  candidates: ArticleCandidate[];
   error?: string;
 }
 
@@ -64,50 +73,68 @@ interface RunResult {
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function ensureSourcePreference(): Promise<void> {
-  const existing = await prisma.userPreference.findFirst();
+async function ensureSourcePreference(userId: string): Promise<void> {
+  const existing = await prisma.userPreference.findUnique({ where: { userId } });
   if (!existing) {
     await prisma.userPreference.create({
       data: {
         language: DEFAULT_LANGUAGE,
         retentionDays: 45,
-        aiProvider: "gemini",
-        aiModel: "gemini-1.5-flash",
-        maxArticlesPerSource: MAX_ARTICLES_PER_SOURCE,
+        aiProvider: process.env.AI_PROVIDER || "groq",
+        aiModel: process.env.AI_PROVIDER === "gemini"
+          ? process.env.AI_MODEL || "gemini-3.8-flash"
+          : process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+        maxArticlesPerSource: MAX_ARTICLES_PER_RUN,
+        ingestionIntervalHours: 12,
+        userId,
       },
     });
   }
 }
 
-export async function ensureDefaultCategories(): Promise<void> {
+export async function ensureDefaultCategories(userId: string): Promise<void> {
   for (const [sortOrder, name] of DEFAULT_CATEGORIES.entries()) {
     await prisma.category.upsert({
-      where: { slug: categorySlug(name) },
+      where: { userId_slug: { userId, slug: categorySlug(name) } },
       update: {},
-      create: { name, slug: categorySlug(name), sortOrder },
+      create: { name, slug: categorySlug(name), sortOrder, userId },
     });
   }
 }
 
+export async function markStaleIngestionRuns(now = new Date(), userId?: string): Promise<number> {
+  const cutoff = new Date(now.getTime() - 30 * 60 * 1000);
+  const result = await prisma.ingestionRun.updateMany({
+    where: { status: "running", startedAt: { lt: cutoff }, ...(userId ? { userId } : {}) },
+    data: {
+      status: "failed",
+      completedAt: now,
+      errorMessage: "Marked failed because the run did not finish within 30 minutes.",
+    },
+  });
+  return result.count;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Per-source processing
+// Per-source fetch and normalization
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function processSource(
+export async function fetchSourceCandidates(
   source: {
     id: string;
     url: string;
     title: string;
     category: string;
-  }): Promise<SourceResult> {
-  const result: SourceResult = {
+  },
+  articleLimit: number,
+  options: { enableGitHubEnrichment?: boolean } = {}
+): Promise<SourceFetchResult> {
+  const result: SourceFetchResult = {
     sourceId: source.id,
     sourceUrl: source.url,
     fetched: 0,
-    new: 0,
     skipped: 0,
-    aiCalls: 0,
-    aiFailures: 0,
+    candidates: [],
   };
 
   let parsed;
@@ -126,88 +153,38 @@ export async function processSource(
   }
 
   result.fetched = parsed.items.length;
+  const items = parsed.items.slice(0, Math.max(0, articleLimit));
 
-  const items = parsed.items.slice(0, MAX_ARTICLES_PER_SOURCE);
-
-  // Collect candidate canonical URLs to check for existing articles.
-  const candidateUrls = items
-    .map((item) => canonicalizeUrl(item.url))
-    .filter((u): u is string => u.length > 0);
-
-  const existingUrls = new Set<string>();
-  if (candidateUrls.length > 0) {
-    const existing = await prisma.article.findMany({
-      where: { canonicalUrl: { in: candidateUrls } },
-      select: { canonicalUrl: true },
-    });
-    for (const a of existing) existingUrls.add(a.canonicalUrl);
-  }
-
-  const seenCanonical = new Set<string>();
-
+  let githubLookups = 0;
   for (const item of items) {
     const canonical = canonicalizeUrl(item.url);
     if (!canonical) {
       result.skipped++;
       continue;
     }
-
-    // Dedup: skip if already in DB or seen within this run.
-    if (existingUrls.has(canonical) || seenCanonical.has(canonical)) {
-      result.skipped++;
-      continue;
-    }
-    seenCanonical.add(canonical);
-
-    const title = item.title || "Untitled";
-    const excerpt = item.summary || item.content || null;
-
-    // AI summarization (one call per article). A failure here does not lose the
-    // article — we save it with processingStatus "failed" and retry later.
-    let aiResult: AIResult | null = null;
-    result.aiCalls++;
-    try {
-      const outcome = await summarizeArticle(title, excerpt, DEFAULT_LANGUAGE);
-      aiResult = outcome?.result ?? null;
-      if (!outcome) result.aiFailures++;
-    } catch {
-      result.aiFailures++;
-      // AI failed entirely; keep article with status "failed" for later retry.
-    }
-
-    try {
-      await prisma.article.create({
-        data: {
-          title,
-          url: item.url,
-          canonicalUrl: canonical,
-          excerpt: excerpt ? excerpt.slice(0, 2000) : null,
-          summary: item.summary ?? null,
-          aiSummary: aiResult?.summary ?? null,
-          relevanceScore: aiResult?.relevanceScore ?? null,
-          relevanceExplanation: aiResult?.relevanceExplanation ?? null,
-          processingStatus: aiResult ? "completed" : "failed",
-          publishedAt: item.publishedAt ?? null,
-          sourceId: source.id,
-          tags: aiResult?.tags ?? [],
-          bookmarked: false,
-        },
-      });
-      result.new++;
-    } catch (err) {
-      // A concurrent worker may insert the same canonical URL after our read.
-      // Only suppress Prisma's unique-key conflict; preserve real DB failures.
-      if (
-        typeof err === "object" &&
-        err !== null &&
-        "code" in err &&
-        (err as { code?: string }).code === "P2002"
-      ) {
-        result.skipped++;
-        continue;
-      }
-      throw err;
-    }
+    const excerpt = item.content || item.summary || null;
+    const repository = options.enableGitHubEnrichment && githubLookups < 10
+      ? extractGitHubRepository(item.url, item.title, item.content, item.summary)
+      : null;
+    const github = repository ? await fetchGitHubRepositoryMetadata(repository) : null;
+    if (repository) githubLookups += 1;
+    result.candidates.push({
+      canonicalUrl: canonical,
+      title: item.title || "Untitled",
+      originalTitle: item.title || "Untitled",
+      publisher: parsed.title || source.title,
+      publishedAt: item.publishedAt?.toISOString() ?? null,
+      excerpt: excerpt ? excerpt.slice(0, 2000) : null,
+      category: source.category,
+      sourceId: source.id,
+      url: item.url,
+      summary: item.summary ?? null,
+      imageUrl: item.imageUrl,
+      githubStars: github?.stars ?? null,
+      githubForks: github?.forks ?? null,
+      githubTopics: github?.topics ?? [],
+      githubUpdatedAt: github?.updatedAt ?? null,
+    });
   }
 
   // Mark source as successfully fetched.
@@ -280,21 +257,59 @@ async function updateFeedHealth(
 // Main
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function runIngestion(): Promise<void> {
-  await ensureDefaultCategories();
-  await ensureSourcePreference();
+export async function runIngestion(options: { scheduled?: boolean; userId?: string } = {}): Promise<void> {
+  const scheduled = options.scheduled ?? process.env.INGESTION_SCHEDULED === "true";
+  if (!options.userId) {
+    const users = await prisma.user.findMany({ select: { id: true } });
+    for (const user of users) await runIngestion({ scheduled, userId: user.id });
+    return;
+  }
+  const userId = options.userId;
+  const startedAt = Date.now();
+  await ensureDefaultCategories(userId);
+  await ensureSourcePreference(userId);
+
+  const preferences = await prisma.userPreference.findUnique({ where: { userId },
+    select: { maxArticlesPerSource: true, ingestionIntervalHours: true, githubEnrichmentEnabled: true },
+  });
+  if (scheduled) {
+    const latestRun = await prisma.ingestionRun.findFirst({
+      where: { scheduled: true, completedAt: { not: null }, userId },
+      orderBy: { completedAt: "desc" },
+      select: { completedAt: true },
+    });
+    const intervalHours = preferences?.ingestionIntervalHours ?? 12;
+    if (!isScheduledIngestionDue(latestRun?.completedAt ?? null, intervalHours)) {
+      console.log(`[ingest] scheduled run skipped; the ${intervalHours}-hour interval has not elapsed`);
+      return;
+    }
+  }
+  const savedArticleLimit = preferences?.maxArticlesPerSource;
+  const totalArticleBudget =
+    typeof savedArticleLimit === "number" && savedArticleLimit > 0
+      ? savedArticleLimit
+      : MAX_ARTICLES_PER_RUN;
+
+  const staleRunCount = await markStaleIngestionRuns(new Date(), userId);
+  if (staleRunCount > 0) {
+    console.warn(`[ingest] marked stale runs failed: ${staleRunCount}`);
+  }
 
   const run = await prisma.ingestionRun.create({
     data: {
       status: "running",
+      scheduled,
+      userId,
       sourcesProcessed: 0,
     },
   });
 
   const sources = await prisma.source.findMany({
+    where: { userId },
     include: { category: { select: { name: true } } },
     orderBy: [{ category: { name: "asc" } }, { title: "asc" }],
   });
+  const sourceAllocations = allocateSourceArticleLimits(sources, totalArticleBudget);
 
   if (sources.length === 0) {
     await prisma.ingestionRun.update({
@@ -309,50 +324,76 @@ export async function runIngestion(): Promise<void> {
     return;
   }
 
-  const sourceResults: SourceResult[] = [];
-  let totalNew = 0;
-  let totalFetched = 0;
-  let totalAI = 0;
-  let totalAIFailures = 0;
-  let hadError = false;
-
-  // Process sources sequentially (one failing does not abort the others).
-  for (const source of sources) {
-    const result = await processSource({ ...source, category: source.category.name }).catch((err) => {
-      hadError = true;
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        sourceId: source.id,
-        sourceUrl: source.url,
-        fetched: 0,
-        new: 0,
-        skipped: 0,
-        aiCalls: 0,
-        aiFailures: 0,
-        error: message,
-      };
-    });
-    sourceResults.push(result);
-    totalNew += result.new;
-    totalFetched += result.fetched;
-    totalAI += result.aiCalls;
-    totalAIFailures += result.aiFailures;
-    if (result.error || result.aiFailures > 0) hadError = true;
-
-    console.log(
-      `[ingest] ${source.title} (${source.category}): fetched=${result.fetched} new=${result.new} skipped=${result.skipped} aiCalls=${result.aiCalls} aiFailures=${result.aiFailures}${
-        result.error ? " error=" + result.error : ""
-      }`
+  const eligibleSources = sources.filter((source) => (sourceAllocations.get(source.id) ?? 0) > 0);
+  const fetchedSources = await mapWithConcurrency(eligibleSources, FEED_FETCH_CONCURRENCY, async (source) => {
+    const fetched = await fetchSourceCandidates(
+      { ...source, category: source.category.name },
+      sourceAllocations.get(source.id) ?? 0,
+      { enableGitHubEnrichment: preferences?.githubEnrichmentEnabled ?? true }
     );
+    return { source, fetched };
+  });
+  const hadError = fetchedSources.some(({ fetched }) => Boolean(fetched.error));
+  const totalFetched = fetchedSources.reduce((sum, item) => sum + item.fetched.fetched, 0);
+  let duplicateCount = fetchedSources.reduce((sum, item) => sum + item.fetched.skipped, 0);
+  const uniqueCandidates = new Map<string, ArticleCandidate>();
+  for (const { fetched } of fetchedSources) {
+    for (const candidate of fetched.candidates) {
+      if (uniqueCandidates.has(candidate.canonicalUrl)) duplicateCount++;
+      else uniqueCandidates.set(candidate.canonicalUrl, candidate);
+    }
   }
+  const candidates = [...uniqueCandidates.values()];
+  const existing = candidates.length ? await prisma.article.findMany({
+    where: { canonicalUrl: { in: candidates.map((candidate) => candidate.canonicalUrl) }, source: { userId } },
+    select: { canonicalUrl: true },
+  }) : [];
+  const existingUrls = new Set(existing.map((article) => article.canonicalUrl));
+  const newCandidates = candidates.filter((candidate) => !existingUrls.has(candidate.canonicalUrl));
+  duplicateCount += candidates.length - newCandidates.length;
 
-  const status: RunResult["status"] =
-    hadError && totalNew === 0 && totalAI === 0
-      ? "failed"
-      : hadError
-        ? "partial"
-        : "completed";
-  const sourceFailures = sourceResults.filter((result) => result.error).length;
+  // Refresh optional GitHub counters for already-known articles too. This lets
+  // users see enrichment after enabling it without waiting for new RSS items.
+  const existingGitHubCandidates = candidates.filter((candidate) =>
+    existingUrls.has(candidate.canonicalUrl) &&
+    (candidate.githubStars !== null || candidate.githubForks !== null || candidate.githubTopics.length > 0)
+  );
+  await mapWithConcurrency(existingGitHubCandidates, 4, async (candidate) => {
+    await prisma.article.updateMany({
+      where: { canonicalUrl: candidate.canonicalUrl, source: { userId } },
+      data: {
+        githubStars: candidate.githubStars,
+        githubForks: candidate.githubForks,
+        githubTopics: candidate.githubTopics,
+        ...(candidate.githubUpdatedAt ? { githubUpdatedAt: candidate.githubUpdatedAt } : {}),
+      },
+    });
+  });
+
+  if (newCandidates.length) {
+    await prisma.article.createMany({
+      data: newCandidates.map((candidate) => ({
+        title: candidate.originalTitle,
+        url: candidate.canonicalUrl,
+        canonicalUrl: candidate.canonicalUrl,
+        excerpt: candidate.excerpt,
+        summary: candidate.summary,
+        publishedAt: candidate.publishedAt ? new Date(candidate.publishedAt) : null,
+        sourceId: candidate.sourceId,
+        processingStatus: "pending",
+        aiSummary: null,
+        githubStars: candidate.githubStars,
+        githubForks: candidate.githubForks,
+        githubTopics: candidate.githubTopics,
+        githubUpdatedAt: candidate.githubUpdatedAt,
+      })),
+      skipDuplicates: true,
+    });
+  }
+  const totalNew = newCandidates.length;
+  const status: "completed" | "failed" | "partial" =
+    hadError && totalNew === 0 ? "failed" : hadError ? "partial" : "completed";
+  const sourceFailures = fetchedSources.filter(({ fetched }) => fetched.error).length;
 
   await prisma.ingestionRun.update({
     where: { id: run.id },
@@ -361,23 +402,16 @@ export async function runIngestion(): Promise<void> {
       completedAt: new Date(),
       articleCount: totalFetched,
       newCount: totalNew,
-      errorCount: sourceFailures + totalAIFailures,
+      errorCount: sourceFailures,
       errorMessage: hadError
-        ? [
-            ...sourceResults.flatMap((r) => (r.error ? [r.error] : [])),
-            totalAIFailures > 0
-              ? `AI summaries failed for ${totalAIFailures} article(s)`
-              : null,
-          ]
-            .filter((message): message is string => message !== null)
-            .join("; ")
+        ? fetchedSources.flatMap(({ fetched }) => fetched.error ? [fetched.error] : []).join("; ")
         : null,
       sourcesProcessed: sources.length,
     },
   });
 
   console.log(
-    `[ingest] Run ${run.id} ${status}: sources=${sources.length} new=${totalNew} aiCalls=${totalAI} aiFailures=${totalAIFailures}`
+    `[ingest] Run ${run.id} ${status}: sources=${sources.length} fetched=${totalFetched} new=${totalNew} duplicates=${duplicateCount} durationMs=${Date.now() - startedAt}`
   );
 }
 

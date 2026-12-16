@@ -4,27 +4,26 @@
 ```mermaid
 flowchart TD
     subgraph Frontend[Next.js UI (Vercel)]
-        UI[Reader UI & Settings]
+        UI[News Feed, Discover Projects & Settings]
     end
     subgraph API[Serverless API (Vercel)]
         Handlers[API Route Handlers]
         Prisma[Prisma Client]
     end
     subgraph DB[Supabase PostgreSQL]
-        Tables[Articles, Sources, Categories, Bookmarks, Runs, Health]
+        Tables[Articles, RSS Sources, Users, Projects, Connector Configs, Snapshots, Runs]
     end
-    subgraph Worker[GitHub Actions Worker]
+    subgraph Worker[Vercel Cron Worker]
         Ingest[Ingestion Script]
         Cleanup[Retention Script]
-        AI[AI Provider Wrapper]
     end
     UI --> Handlers
+    GitHub[GitHub REST Search API] --> Handlers
     Handlers --> Prisma
     Prisma --> Tables
-    Ingest --> AI
     Ingest --> Tables
     Cleanup --> Tables
-    AI --> |calls| Gemini/Groq
+    Handlers --> |on-demand calls| Gemini/Groq
     classDef cloud fill:#f0f9ff,stroke:#333,stroke-width:1px;
     class Frontend,API,Worker cloud;
 ```
@@ -32,30 +31,50 @@ flowchart TD
 ## Data Flow
 1. **User visits the Vercel‑hosted UI** → UI fetches articles via API routes (`/api/articles`).
 2. **API routes** use Prisma (with RLS if auth enabled) to read/write Supabase tables.
-3. **GitHub Actions** runs the ingestion script on schedule:
-   - Pulls RSS feeds, normalises URLs, checks for duplicates.
-   - Optionally extracts full article text (via `trafilatura`‑style logic).
-   - Sends batched content to the AI provider wrapper.
-   - Persists articles, summaries, relevance scores.
-   - Records an `ingestion_run` entry for idempotency & diagnostics.
-4. **Retention job** (also a GitHub Action) deletes non‑bookmarked articles older than the configured retention window.
-5. **AI Provider Wrapper** abstracts Gemini and Groq, handling timeouts, retries, exponential back‑off, and fallback.
+   - On-demand article summaries and Daily Briefing generation use the same
+     server-side Gemini/Groq provider wrapper and the saved provider/model
+     preference; API keys are never returned to the browser.
+3. **Vercel Cron** invokes the ingestion route at 07:00 UTC on the Hobby plan. Settings chooses a 12- or 24-hour minimum interval between scheduled runs; manual refresh bypasses that cadence:
+   - Fetches RSS/Atom feeds through the SSRF-hardened fetcher and parses feed
+     metadata and excerpts; it does not fetch full article pages.
+   - Canonicalizes article URLs and checks the database's unique canonical URL
+     constraint so reruns and concurrent inserts do not create duplicates.
+   - Fetches feeds concurrently with a configured bound, then deduplicates
+     candidates across all feeds using canonical URLs.
+   - Persists new article metadata as pending. Ingestion does not make AI calls,
+     so provider errors and quotas cannot block RSS article storage.
+   - Records feed health and ingestion diagnostics.
+4. **Retention job** (also a Vercel Cron route) deletes non‑bookmarked articles older than the configured retention window.
+5. **AI Provider Wrapper** abstracts Gemini, Groq, and deterministic mock mode,
+   handling timeouts, provider fallback, retry guidance, and exponential back‑off.
 
 ## Component Boundaries
 | Component | Responsibility | Deployment | Key Tech |
 |-----------|----------------|------------|----------|
-| Frontend UI | Rendering feed list, article pane, bookmark UI | Vercel (static + serverless) | Next.js 16, React 19, Tailwind, shadcn/ui |
-| API Handlers | Auth‑aware CRUD for articles, sources, settings | Vercel serverless functions | Next.js API routes, Prisma, Supabase client |
-| Database | Persistent storage, RLS, row‑level ownership | Supabase (managed PostgreSQL) | Prisma schema, built‑in RLS |
-| Ingestion Worker | Scheduled RSS fetch, deduplication, AI summarisation | GitHub Actions (node runtime) | Node/TS, rss‑parser, trafilatura‑style extraction, AI wrapper |
-| Retention Job | Periodic cleanup of old, un‑bookmarked articles | GitHub Actions (cron) | Prisma, date‑fns |
-| AI Provider Layer | Unified interface to Gemini & Groq with fallback | Runs inside the ingestion worker | TypeScript, fetch, timeout/retry logic |
+| Frontend UI | Three-panel feed reader, on-demand summaries, briefing filters, settings | Vercel (static + serverless) | Next.js 16, React 19, Tailwind, shadcn/ui |
+| API Handlers | CRUD for articles, sources, settings | Vercel serverless functions | Next.js API routes, Prisma |
+| Database | Persistent storage | Supabase (managed PostgreSQL) | Prisma schema; currently single-user without RLS policies |
+| Ingestion Worker | Scheduled RSS fetch, deduplication, article metadata storage | Vercel Cron (Node runtime) | Node/TS, rss-parser |
+| Retention Job | Periodic cleanup of old, un‑bookmarked articles | Vercel Cron | Prisma, date‑fns |
+| AI Provider Layer | Unified interface to Gemini, Groq, and mock mode | On-demand API routes | TypeScript, fetch, timeout/retry logic |
+| Connector Registry | Versioned connector contract, validation and domain capabilities | Next.js server routes | TypeScript, Zod |
+| GitHub connector | Bounded public repository discovery and normalization | Next.js server routes | GitHub REST Search API |
+| Project domain | Per-user current project state and daily star/fork snapshots | Supabase PostgreSQL | Prisma |
+
+## Connector and domain boundaries
+- `ConnectorConfig` stores user-owned criteria and flags; connector implementations are registered in code, not stored as executable user content.
+- `Project` is a separate domain with a stable `(connectorConfigId, externalId)` key. Daily metrics are upserted by UTC date, preserving prior days.
+- `/api/connectors` and `/api/projects` enforce session ownership. GitHub requests use a fixed HTTPS host, public-only query, bounded result count, a 10-second timeout, and one bounded retry for transient responses.
+- A server-only `GITHUB_TOKEN` is optional and only increases the shared GitHub API quota. It is never sent to the browser.
+- Generic JSON/REST connector, releases, scheduled project sync, and private repository access are not implemented. A future REST connector must add strict endpoint/SSRF validation, safe auth storage, mappings and pagination limits before enabling arbitrary endpoints.
+- Existing RSS ingestion, Article persistence, temporary URL reading and RSS-only Daily Briefing remain independent of Projects.
 
 ## Security Boundaries
-- **Secrets** (`SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`) are stored only in Vercel env vars (for API) or GitHub Actions secrets (for the worker).
-- **RLS** is optional but recommended for multi‑user setups; policies restrict access to rows owned by the authenticated user.
+- **User preferences** (summary language, retention, ingestion interval and budget, AI provider and model) are editable in Settings and stored per user in Supabase. Gemini and Groq keys entered there are encrypted with AES-256-GCM before storage; the server derives the encryption key from `AUTH_SECRET`, which must be preserved across deploys and backups. Matching `.env` credentials remain available as deployment-level defaults and fallbacks.
+- **Secrets** (`DATABASE_URL`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CRON_SECRET`) are server-only Vercel environment variables and are never returned to the browser.
+- **Authentication** uses server-side NextAuth credentials and per-user ownership checks on the implemented API routes. Supabase RLS policies are not configured; database access is mediated by the server-side Prisma connection.
 - **Input validation**: RSS URLs are validated against a whitelist of `http/https` schemes, private‑IP blocks are blocked, and article content is sanitized before rendering.
-- **Rate‑limit handling**: AI wrapper enforces per‑provider token caps and backs off on 429 responses.
+- **Rate‑limit handling**: AI wrapper honors provider `Retry-After` guidance for 429 responses and applies bounded exponential backoff for transient server errors. RSS ingestion splits the configured total new-article budget across feeds.
 
 ---
 *All architectural decisions reflect the constraints in the AGENTS.md and aim for a fully serverless, low‑cost MVP.*
