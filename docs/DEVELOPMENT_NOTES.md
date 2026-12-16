@@ -16,7 +16,7 @@ The repository root is the Next.js application root.
 src/                     Reader, API routes and shared libraries
 prisma/                  PostgreSQL schema and migrations
 scripts/                 RSS ingestion and retention worker
-.github/workflows/       CI, scheduled/manual ingestion and cleanup
+.github/workflows/       CI verification
 config/                  Example source configuration
 docs/                    Architecture, operation and phase documentation
 ```
@@ -46,7 +46,12 @@ The production build imports database-backed routes during page collection, so s
 ## Operations
 
 - The ingestion worker supports multiple saved sources, canonical URL deduplication, metadata-only storage, and feed-health/run diagnostics. AI summaries run on demand from the reader; Daily Briefing is also on demand.
-- Ingestion runs twice daily at 07:00 and 19:00 UTC and can be started with `workflow_dispatch`.
-- Cleanup runs daily at 08:30 UTC. Manual runs preview by default; scheduled cleanup applies the configured retention rule.
+- Vercel Cron runs ingestion daily at 07:00 UTC and cleanup daily at 08:30 UTC,
+  as configured in `vercel.json`. The ingestion route also enforces each
+  user's configured 12- or 24-hour minimum interval; manual refresh bypasses
+  that cadence. Cron routes require `CRON_SECRET`.
+- Scheduled cleanup applies the configured retention rule. Local runs preview
+  by default; pass `--apply` to delete eligible rows.
 - Retention is 45 days by default (allowed range: 30–60 days), and cleanup preserves bookmarked articles and all articles with notes.
-- See [Phase 3 operations](PHASE3_OPERATIONS.md) for Actions secrets, variables, and the cleanup preview/apply process.
+- See [Phase 3 operations](PHASE3_OPERATIONS.md) for the current Cron routes,
+  server environment configuration, and cleanup preview/apply process.

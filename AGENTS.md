@@ -4,6 +4,22 @@
 Build a personal AI news reader for Software Engineering, AI/LLMs,
 Data Science, 3D Printing, 3D Modeling/CAD and Maker projects.
 
+## Project Memory
+- Before a significant change, consult the relevant root project memory:
+  `PROJECT_CONTEXT.md` for goals and constraints, `ARCHITECTURE.md` for current
+  component/data-flow details, `DECISIONS.md` for established choices, and
+  `TASKS.md` for current status. Read only the sections and implementation
+  files relevant to the task.
+- Treat root project memory as the concise current reference. Use `README.md`
+  for setup and user-facing behavior, and `docs/` for detailed operations,
+  historical phase plans, and supporting context. If these conflict with the
+  implementation, verify the code and update the relevant documentation.
+- When a change affects architecture, a durable technical decision, supported
+  behavior, setup, or project status, update the relevant memory/documentation
+  in the same change. Mark unknown or unverified facts rather than guessing.
+- Do not duplicate long descriptions across documents; link to the authoritative
+  detail instead.
+
 ## Architecture Constraints
 - Prefer the existing Feed2040 codebase as the starting point.
 - Frontend: Next.js deployed on Vercel.
