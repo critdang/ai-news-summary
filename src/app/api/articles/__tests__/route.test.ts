@@ -5,6 +5,7 @@ import { GET } from "../route";
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     article: { findMany: jest.fn(), count: jest.fn() },
+    source: { findFirst: jest.fn() },
   },
 }));
 
@@ -14,10 +15,12 @@ jest.mock("@/lib/api-auth", () => ({
 
 const mockPrisma = prisma as unknown as {
   article: { findMany: jest.Mock; count: jest.Mock };
+  source: { findFirst: jest.Mock };
 };
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPrisma.source.findFirst.mockResolvedValue({ url: "https://blog.github.com/feed/" });
   mockPrisma.article.findMany.mockResolvedValue([{
     id: "article-1",
     title: "GitHub Blog story",
@@ -57,4 +60,27 @@ it("returns the stored publisher image URL with each article", async () => {
 
   expect(response.status).toBe(200);
   expect(body.data[0].imageUrl).toBe("https://blog.github.com/media/story.jpg");
+});
+
+it("filters a GitHub Blog topic by its article path on the selected source", async () => {
+  const response = await GET(new NextRequest(
+    "http://localhost/api/articles?sourceId=source-1&githubTopic=generative-ai"
+  ));
+
+  expect(response.status).toBe(200);
+  expect(mockPrisma.article.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({
+      source: { userId: "user-1", id: "source-1" },
+      url: { contains: "/ai-and-ml/generative-ai/" },
+    }),
+  }));
+});
+
+it("rejects unknown GitHub Blog topic filters", async () => {
+  const response = await GET(new NextRequest(
+    "http://localhost/api/articles?sourceId=source-1&githubTopic=not-a-topic"
+  ));
+
+  expect(response.status).toBe(400);
+  expect(mockPrisma.article.findMany).not.toHaveBeenCalled();
 });

@@ -10,6 +10,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedUser } from "@/lib/api-auth";
+import {
+  getGitHubBlogTopic,
+  getGitHubBlogTopics,
+  isGitHubBlogFeedUrl,
+} from "@/lib/githubBlogFeeds";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -33,10 +38,29 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const search = searchParams.get("q")?.trim() || "";
     const category = searchParams.get("category")?.trim() || "";
     const sourceId = searchParams.get("sourceId")?.trim() || "";
+    const githubTopicParam = searchParams.get("githubTopic")?.trim() || "";
+    const githubTopic = githubTopicParam ? getGitHubBlogTopic(githubTopicParam) : null;
     const bookmarked = searchParams.get("bookmarked");
     const status = searchParams.get("status")?.trim() || ""; // completed|failed|pending
     const sort = searchParams.get("sort") || "publishedAt"; // publishedAt|createdAt|relevanceScore
     const order = searchParams.get("order") || "desc";
+
+    if (githubTopicParam && !githubTopic) {
+      return NextResponse.json({ error: "Invalid GitHub Blog topic" }, { status: 400 });
+    }
+
+    if (githubTopic) {
+      if (!sourceId) {
+        return NextResponse.json({ error: "sourceId is required for a GitHub Blog topic" }, { status: 400 });
+      }
+      const source = await prisma.source.findFirst({
+        where: { id: sourceId, userId },
+        select: { url: true },
+      });
+      if (!source || !isGitHubBlogFeedUrl(source.url)) {
+        return NextResponse.json({ error: "GitHub Blog source not found" }, { status: 400 });
+      }
+    }
 
     // Build where clause.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -61,6 +85,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         };
       }
       if (sourceId) where.source.id = sourceId;
+    }
+
+    if (githubTopic) {
+      where.url = { contains: githubTopic.path };
     }
 
     if (bookmarked === "1") {
@@ -122,6 +150,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       githubStars: a.githubStars,
       githubForks: a.githubForks,
       githubTopics: a.githubTopics,
+      githubBlogTopics: getGitHubBlogTopics(a.url),
       createdAt: a.createdAt,
       updatedAt: a.updatedAt,
     }));
