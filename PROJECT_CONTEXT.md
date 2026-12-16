@@ -20,7 +20,12 @@ for provenance.
 - Settings for summary language, AI provider/model and credentials, retention,
   ingestion frequency/budget, and GitHub RSS enrichment.
 - Discover → Projects searches public GitHub repositories and stores project
-  metadata and daily star/fork snapshots separately from news articles.
+  metadata and daily star/fork snapshots, and can display live daily, weekly,
+  or monthly GitHub Trending RSS entries separately from news articles. Each
+  entry opens a detail modal with a bounded README overview, a centered README
+  image (or owner-avatar fallback), prominent stars/forks, GitHub metadata, and
+  an on-demand AI summary; neither the entry nor summary is saved. Setup
+  instructions and code examples remain on GitHub.
 - Vercel Cron routes run scheduled ingestion and retention cleanup.
 
 ## Technology

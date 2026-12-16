@@ -19,6 +19,7 @@ flowchart TD
     end
     UI --> Handlers
     GitHub[GitHub REST Search API] --> Handlers
+    TrendingRSS[GitHub Trending RSS] --> Handlers
     Handlers --> Prisma
     Prisma --> Tables
     Ingest --> Tables
@@ -61,6 +62,7 @@ flowchart TD
 | AI Provider Layer | Unified interface to Gemini, Groq, and mock mode | On-demand API routes | TypeScript, fetch, timeout/retry logic |
 | Connector Registry | Versioned connector contract, validation and domain capabilities | Next.js server routes | TypeScript, Zod |
 | GitHub connector | Bounded public repository discovery and normalization | Next.js server routes | GitHub REST Search API |
+| GitHub Trending RSS | On-demand repository discovery, bounded README overview, repository metadata, and transient AI summaries | Authenticated Next.js routes | SSRF-hardened RSS parser, GitHub REST API, and existing AI provider abstraction |
 | Project domain | Per-user current project state and daily star/fork snapshots | Supabase PostgreSQL | Prisma |
 
 ## Connector and domain boundaries
@@ -68,6 +70,8 @@ flowchart TD
 - `Project` is a separate domain with a stable `(connectorConfigId, externalId)` key. Daily metrics are upserted by UTC date, preserving prior days.
 - `/api/connectors` and `/api/projects` enforce session ownership. GitHub requests use a fixed HTTPS host, public-only query, bounded result count, a 10-second timeout, and one bounded retry for transient responses.
 - A server-only `GITHUB_TOKEN` is optional and only increases the shared GitHub API quota. It is never sent to the browser.
+- The Projects page also reads daily, weekly, or monthly feeds from [GitHub Trending RSS](https://mshibanami.github.io/GitHubTrendingRSS/). It validates the upstream manifest and repository links, fetches through the SSRF-hardened RSS parser, and does not persist the live entries.
+- Trending cards use a representative README image with a GitHub owner-avatar fallback. The detail modal centers the image and presents stars/forks as prominent stats alongside language, topics, license, homepage, and update date. It extracts a bounded overview before setup/usage sections. AI summaries use only the overview and feed description with the user's configured provider and language; summaries are not persisted. Full setup instructions and code examples remain on GitHub.
 - Generic JSON/REST connector, releases, scheduled project sync, and private repository access are not implemented. A future REST connector must add strict endpoint/SSRF validation, safe auth storage, mappings and pagination limits before enabling arbitrary endpoints.
 - Existing RSS ingestion, Article persistence, temporary URL reading and RSS-only Daily Briefing remain independent of Projects.
 
