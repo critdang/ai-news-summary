@@ -27,6 +27,7 @@ import { allocateSourceArticleLimits } from "../src/lib/sourceLimits.ts";
 import { mapWithConcurrency } from "../src/lib/batchProcessing.ts";
 import { isScheduledIngestionDue } from "../src/lib/ingestionSchedule.ts";
 import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "../src/lib/githubRssEnrichment.ts";
+import { GITHUB_BLOG_FEED, isGitHubBlogFeedUrl } from "../src/lib/githubBlogFeeds.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
@@ -100,6 +101,44 @@ export async function ensureDefaultCategories(userId: string): Promise<void> {
       create: { name, slug: categorySlug(name), sortOrder, userId },
     });
   }
+}
+
+export async function ensureGitHubBlogSource(userId: string): Promise<void> {
+  const existingSources = await prisma.source.findMany({
+    where: { userId },
+    select: { id: true, url: true },
+  });
+  let source = existingSources.find((candidate) => isGitHubBlogFeedUrl(candidate.url));
+
+  if (!source) {
+    const slug = categorySlug(GITHUB_BLOG_FEED.category);
+    const category = await prisma.category.upsert({
+      where: { userId_slug: { userId, slug } },
+      update: {},
+      create: {
+        name: GITHUB_BLOG_FEED.category,
+        slug,
+        sortOrder: DEFAULT_CATEGORIES.length,
+        userId,
+      },
+    });
+    source = await prisma.source.upsert({
+      where: { userId_url: { userId, url: GITHUB_BLOG_FEED.url } },
+      update: {},
+      create: {
+        title: GITHUB_BLOG_FEED.title,
+        url: GITHUB_BLOG_FEED.url,
+        categoryId: category.id,
+        userId,
+      },
+    });
+  }
+
+  await prisma.feedHealth.upsert({
+    where: { sourceId: source.id },
+    update: {},
+    create: { sourceId: source.id, consecutiveFailures: 0 },
+  });
 }
 
 export async function markStaleIngestionRuns(now = new Date(), userId?: string): Promise<number> {
@@ -283,6 +322,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
       console.log(`[ingest] scheduled run skipped; the ${intervalHours}-hour interval has not elapsed`);
       return;
     }
+    await ensureGitHubBlogSource(userId);
   }
   const savedArticleLimit = preferences?.maxArticlesPerSource;
   const totalArticleBudget =

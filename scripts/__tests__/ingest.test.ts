@@ -10,14 +10,17 @@
 import { prisma } from "@/lib/prisma";
 import {
   ensureDefaultCategories,
+  ensureGitHubBlogSource,
   markStaleIngestionRuns,
   fetchSourceCandidates,
+  runIngestion,
 } from "../ingest";
+import { GITHUB_BLOG_FEED } from "@/lib/githubBlogFeeds";
 
 // Mock Prisma so no real database is touched.
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    source: { update: jest.fn(), findMany: jest.fn() },
+    source: { update: jest.fn(), findMany: jest.fn(), upsert: jest.fn() },
     article: { findMany: jest.fn(), create: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
     category: { findUnique: jest.fn(), create: jest.fn(), upsert: jest.fn() },
     feedHealth: {
@@ -26,8 +29,8 @@ jest.mock("@/lib/prisma", () => ({
       create: jest.fn(),
       upsert: jest.fn(),
     },
-    userPreference: { findFirst: jest.fn(), create: jest.fn() },
-    ingestionRun: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    userPreference: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
+    ingestionRun: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     $disconnect: jest.fn(),
   },
 }));
@@ -65,7 +68,7 @@ import { canonicalizeUrl } from "@/lib/urlUtils";
 import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/githubRssEnrichment";
 
 const mockPrisma = prisma as unknown as {
-  source: { update: jest.Mock; findMany: jest.Mock };
+  source: { update: jest.Mock; findMany: jest.Mock; upsert: jest.Mock };
   article: { findMany: jest.Mock; create: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock };
   category: { findUnique: jest.Mock; create: jest.Mock; upsert: jest.Mock };
   feedHealth: {
@@ -74,8 +77,8 @@ const mockPrisma = prisma as unknown as {
     create: jest.Mock;
     upsert: jest.Mock;
   };
-  userPreference: { findFirst: jest.Mock; create: jest.Mock };
-  ingestionRun: { create: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+  userPreference: { findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock };
+  ingestionRun: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
   $disconnect: jest.Mock;
 };
 
@@ -94,10 +97,20 @@ beforeEach(() => {
   mockPrisma.article.create.mockResolvedValue({ id: "art_1" });
   mockPrisma.article.updateMany.mockResolvedValue({ count: 1 });
   mockPrisma.source.findMany.mockResolvedValue([]);
+  mockPrisma.source.upsert.mockResolvedValue({ id: "src_github_blog" });
   mockPrisma.category.findUnique.mockResolvedValue(null);
   mockPrisma.category.create.mockResolvedValue({ id: "cat_1" });
   mockPrisma.category.upsert.mockResolvedValue({ id: "cat_1" });
   mockPrisma.feedHealth.findUnique.mockResolvedValue(null);
+  mockPrisma.feedHealth.upsert.mockResolvedValue({});
+  mockPrisma.userPreference.findUnique.mockResolvedValue({
+    maxArticlesPerSource: 20,
+    ingestionIntervalHours: 12,
+    githubEnrichmentEnabled: false,
+  });
+  mockPrisma.ingestionRun.findFirst.mockResolvedValue(null);
+  mockPrisma.ingestionRun.create.mockResolvedValue({ id: "run_1" });
+  mockPrisma.ingestionRun.update.mockResolvedValue({});
   mockPrisma.ingestionRun.updateMany.mockResolvedValue({ count: 0 });
 });
 
@@ -213,6 +226,50 @@ describe("default categories", () => {
       where: { userId_slug: { userId: "test-user", slug: "3d-modeling-cad" } },
       update: {},
       create: { name: "3D Modeling/CAD", slug: "3d-modeling-cad", sortOrder: 4, userId: "test-user" },
+    });
+  });
+});
+
+describe("scheduled GitHub Blog source", () => {
+  it("adds and fetches one canonical source during scheduled ingestion", async () => {
+    mockPrisma.source.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{
+        id: "src_github_blog",
+        title: GITHUB_BLOG_FEED.title,
+        url: GITHUB_BLOG_FEED.url,
+        maxArticlesPerRun: null,
+        category: { name: GITHUB_BLOG_FEED.category },
+      }]);
+
+    await runIngestion({ scheduled: true, userId: "test-user" });
+
+    expect(mockPrisma.source.upsert).toHaveBeenCalledWith({
+      where: { userId_url: { userId: "test-user", url: GITHUB_BLOG_FEED.url } },
+      update: {},
+      create: {
+        title: GITHUB_BLOG_FEED.title,
+        url: GITHUB_BLOG_FEED.url,
+        categoryId: "cat_1",
+        userId: "test-user",
+      },
+    });
+    expect(mockParseFeed).toHaveBeenCalledWith(GITHUB_BLOG_FEED.url);
+    expect(mockPrisma.article.createMany).toHaveBeenCalled();
+  });
+
+  it("reuses an existing GitHub Blog feed alias instead of adding another source", async () => {
+    mockPrisma.source.findMany.mockResolvedValue([
+      { id: "existing-blog-source", url: "https://github.blog/open-source/feed/" },
+    ]);
+
+    await ensureGitHubBlogSource("test-user");
+
+    expect(mockPrisma.source.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.feedHealth.upsert).toHaveBeenCalledWith({
+      where: { sourceId: "existing-blog-source" },
+      update: {},
+      create: { sourceId: "existing-blog-source", consecutiveFailures: 0 },
     });
   });
 });
