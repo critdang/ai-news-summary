@@ -1,0 +1,125 @@
+# Architecture
+
+This is the concise, current map of the implementation. For deployment steps,
+see [`docs/PHASE4_DEPLOYMENT.md`](docs/PHASE4_DEPLOYMENT.md); for additional
+security and domain notes, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Repository map
+
+```text
+src/app/                 Next.js pages, layouts, and API route handlers
+src/app/api/             Auth, feed, article, settings, cron, and connector APIs
+src/components/          Reader, layout, settings, auth, and UI components
+src/lib/                 Prisma, auth, AI, RSS, connectors, validation, helpers
+src/lib/connectors/      Connector types, registry, and GitHub implementation
+prisma/schema.prisma     PostgreSQL data model
+prisma/migrations/       Versioned SQL migrations
+scripts/                 RSS ingestion and retention cleanup entry points
+config/                  Example RSS source configuration
+docs/                    Setup, operations, architecture, and phase records
+.github/workflows/       CI verification workflow
+public/                  Static assets, PWA icons, and service worker
+```
+
+The root is the Next.js application root. The main UI routes include `/`,
+`/briefing`, `/settings`, `/discover/projects`, `/discover/connectors`, and
+`/login`, `/register`, `/setup`.
+
+## API groups
+
+- **Authentication/setup:** `/api/auth/*`, `/api/auth/register`, `/api/setup`
+- **Reader data:** `/api/articles/*`, `/api/sources/*`, `/api/categories/*`,
+  `/api/preferences`, `/api/runs`, `/api/health`
+- **On-demand work:** `/api/briefing`, `/api/ingestion/refresh`,
+  `/api/provider-credentials`
+- **Projects/connectors:** `/api/connectors/*`, `/api/projects`
+- **Scheduled jobs:** `/api/cron/ingest`, `/api/cron/cleanup`
+
+## Components and boundaries
+
+- **UI:** Next.js App Router pages and React components. User-facing data
+  access is through server API routes.
+- **Authentication/API:** `src/auth.ts` configures NextAuth credentials and
+  JWT sessions. Most data APIs call `authenticatedUser()` and constrain
+  database reads/writes by `userId`. Setup is available only before the first
+  account exists.
+- **Persistence:** `src/lib/prisma.ts` creates Prisma with the PostgreSQL
+  adapter and `DATABASE_URL`. The Prisma schema has no configured RLS; access
+  isolation is implemented in server-side application queries.
+- **RSS ingestion:** `scripts/ingest.ts` is used by both the local CLI and
+  `/api/cron/ingest`. It reads each user's sources/preferences, fetches feeds
+  with bounded concurrency, canonicalizes and deduplicates URLs, stores
+  metadata, and records run/feed-health results. Individual feed failures do
+  not stop other feeds. This path does not call AI.
+- **Retention:** `scripts/cleanup.ts` is used by local cleanup and
+  `/api/cron/cleanup`. The Cron route applies cleanup; local invocation previews
+  unless `--apply` is passed. Eligibility preserves bookmarks and notes.
+- **AI:** `src/lib/aiProvider.ts` provides Gemini, Groq, and mock modes with
+  validated summary output, timeouts, bounded retries, and provider fallback.
+  Article summaries are saved by `/api/articles/[id]/summarize`; the briefing
+  API performs bounded on-demand work. Credentials are not returned to the UI.
+- **Connectors/Projects:** `src/lib/connectors/registry.ts` registers the
+  GitHub public repository connector. Connector config and sync APIs validate
+  user ownership. Projects and daily metrics are separate from `Article`.
+
+## Data model
+
+The primary Prisma models are:
+
+- `User`, `UserPreference`
+- `Category`, `Source`, `Article`
+- `IngestionRun`, `FeedHealth`
+- `ConnectorConfig`, `ConnectorSyncRun`
+- `Project`, `ProjectMetricSnapshot`
+
+`Article` is unique by `(sourceId, canonicalUrl)`. Sources, categories,
+preferences, and runs can be scoped to a user; project/connector records have
+explicit user ownership. `Project` has a unique `(connectorConfigId,
+externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
+
+## Main data flows
+
+1. **Reader:** browser UI → authenticated Next.js API → Prisma → PostgreSQL.
+   Article, source, category, preference, bookmark, health, and run APIs are
+   under `src/app/api/`.
+2. **Scheduled RSS:** Vercel Cron invokes `/api/cron/ingest` at 07:00 UTC. The
+   route checks `CRON_SECRET` authorization and calls `runIngestion()`. Saved
+   user frequency settings prevent too-frequent scheduled work; manual refresh
+   is separate. Feed URLs are fetched by the SSRF-hardened RSS parser and
+   persisted as pending article metadata.
+3. **Article summary:** authenticated summary API loads an article owned by
+   the session user, calls the configured provider, validates the response,
+   then stores summary, relevance, tags, and processing state.
+4. **Briefing:** `/api/briefing` accepts bounded time/category selections or a
+   URL. It fetches/scrapes through server-side code, uses the AI provider, and
+   returns results. Briefing history is not persisted.
+5. **GitHub Projects:** authenticated connector sync → fixed GitHub REST
+   Search API host → normalized public repository metadata → user-owned
+   `Project` and UTC-dated metric snapshot records. `GITHUB_TOKEN` is optional
+   and server-only.
+6. **Cleanup:** Vercel Cron invokes `/api/cron/cleanup` at 08:30 UTC. It
+   removes eligible expired rows according to per-user retention preferences,
+   excluding bookmarked articles and articles with notes.
+
+## Important safeguards
+
+- RSS fetching uses URL validation and `safeFetchText`, which resolves public
+  DNS addresses, pins the connection, revalidates redirects, applies timeouts,
+  and caps response size.
+- The scheduled routes are protected by `CRON_SECRET`; user data APIs use
+  session authentication and per-user query constraints.
+- Provider keys saved in preferences are encrypted server-side. Keep
+  `AUTH_SECRET` stable to retain the ability to decrypt them.
+- Use versioned Prisma migrations. Migration connection configuration prefers
+  `DIRECT_URL`, falling back to `DATABASE_URL`.
+
+## Deployment notes and boundaries
+
+`vercel.json` is the current source for the two Cron schedules. GitHub Actions
+is used for CI only; older phase notes that describe scheduled GitHub Actions
+are historical. Dockerfile/Compose artifacts are present, but their continued
+support and the Compose Redis service's role in the current app are unverified.
+
+The implemented connector is public GitHub repository search. Releases,
+generic JSON/REST connectors, private repository access, and scheduled project
+sync are not implemented. Briefings are on demand and are not archived.

@@ -30,7 +30,9 @@ flowchart TD
 
 ## Data Flow
 1. **User visits the Vercel‑hosted UI** → UI fetches articles via API routes (`/api/articles`).
-2. **API routes** use Prisma (with RLS if auth enabled) to read/write Supabase tables.
+2. **API routes** use Prisma to read/write Supabase tables. Authentication and
+   user ownership are enforced in the server-side application; Supabase RLS
+   policies are not configured.
    - On-demand article summaries and Daily Briefing generation use the same
      server-side Gemini/Groq provider wrapper and the saved provider/model
      preference; API keys are never returned to the browser.
@@ -53,7 +55,7 @@ flowchart TD
 |-----------|----------------|------------|----------|
 | Frontend UI | Three-panel feed reader, on-demand summaries, briefing filters, settings | Vercel (static + serverless) | Next.js 16, React 19, Tailwind, shadcn/ui |
 | API Handlers | CRUD for articles, sources, settings | Vercel serverless functions | Next.js API routes, Prisma |
-| Database | Persistent storage | Supabase (managed PostgreSQL) | Prisma schema; currently single-user without RLS policies |
+| Database | Persistent storage | Supabase (managed PostgreSQL) | Prisma schema; multi-user records, application-level ownership checks, no RLS policies |
 | Ingestion Worker | Scheduled RSS fetch, deduplication, article metadata storage | Vercel Cron (Node runtime) | Node/TS, rss-parser |
 | Retention Job | Periodic cleanup of old, un‑bookmarked articles | Vercel Cron | Prisma, date‑fns |
 | AI Provider Layer | Unified interface to Gemini, Groq, and mock mode | On-demand API routes | TypeScript, fetch, timeout/retry logic |
