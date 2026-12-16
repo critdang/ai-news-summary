@@ -46,6 +46,8 @@ migrations before using new database fields.
 
 In the reader, press `J`/`K` to move between articles, `/` to focus search, `B` to toggle the selected bookmark, and `Escape` to close the article panel.
 
+The article list shows a publisher image when the feed provides one, and the reading panel formats RSS text, media, and links. In **Settings → Nguồn RSS**, use **Add GitHub Blog** to subscribe to the full GitHub Blog feed. GitHub's section-specific RSS URLs currently redirect to that same feed, so adding them separately would duplicate articles. Run **Refresh** in All Feeds after adding it to fetch posts.
+
 The reader uses three panels for feed navigation, article selection, and reading. Daily Briefing opens inside the home reader and summarizes all matching articles from the selected time range across saved feeds, with Critical, Medium, and Low relevance filters. Articles without an RSS publication date use their GitHub update date or first-received date for range matching. Briefings are generated on demand and are not archived yet; AI provider usage depends on the number of matching articles. The refresh button starts the same server-side ingestion worker used by Vercel Cron and reloads articles when the run succeeds. Choose the provider/model for on-demand AI work under **Settings → AI Provider**; the settings page checks the key and model against the provider API. RSS ingestion does not use AI credentials.
 
 Vercel deployment, Cron schedules, reader settings, and operational checks are documented in [Phase 4 deployment](docs/PHASE4_DEPLOYMENT.md).

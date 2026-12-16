@@ -143,6 +143,17 @@ describe("fetchSourceCandidates — normalization", () => {
     expect(result.candidates[0].summary).toBe("Short RSS summary");
   });
 
+  it("preserves the publisher image URL for article cards", async () => {
+    mockParseFeed.mockResolvedValue({
+      ...mockParsedFeed,
+      items: [{ ...mockParsedFeed.items[0], imageUrl: "https://images.example.com/cover.jpg" }],
+    });
+
+    const result = await fetchSourceCandidates(source, 10);
+
+    expect(result.candidates[0].imageUrl).toBe("https://images.example.com/cover.jpg");
+  });
+
   it("honors the source allocation when slicing parsed feed items", async () => {
     mockParseFeed.mockResolvedValue({
       ...mockParsedFeed,

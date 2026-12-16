@@ -53,7 +53,11 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { useKeyboardShortcuts } from "@/lib/hooks/useKeyboardShortcuts";
 import { nextArticleIndex } from "@/lib/readerNavigation";
 import { groupSourcesByCategory, type CategoryGroup } from "@/lib/readerCategories";
-import { rssPlainText, sanitizeRssHtml } from "@/lib/rss/displayContent";
+import {
+  rssPlainText,
+  sanitizeRssHtml,
+} from "@/lib/rss/displayContent";
+import { normalizeRssImageUrl, rssImageUrl } from "@/lib/rss/imageUrl";
 import BriefingPage from "@/app/briefing/page";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { toast } from "sonner";
@@ -65,6 +69,7 @@ type Article = {
   canonicalUrl: string;
   excerpt: string | null;
   summary: string | null;
+  imageUrl: string | null;
   aiSummary: string | null;
   relevanceScore: number | null;
   relevanceExplanation: string | null;
@@ -119,6 +124,9 @@ function ArticleReaderPanel({
   const [fullText, setFullText] = useState<string | null>(null);
   const [loadingFullText, setLoadingFullText] = useState(false);
   const dateInfo = article ? articleDate(article) : null;
+  const imageUrl = article
+    ? normalizeRssImageUrl(article.imageUrl, article.url) || rssImageUrl(article.excerpt || article.summary, article.url)
+    : null;
   const loadFullText = async () => {
     if (!article || loadingFullText) return;
     setLoadingFullText(true);
@@ -148,37 +156,77 @@ function ArticleReaderPanel({
     );
   }
   return (
-    <article className="space-y-4 p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0"><p className="text-xs text-muted-foreground">{article.source?.title || "Unknown source"}</p><h1 className="mt-1 text-lg font-bold leading-snug">{article.title}</h1></div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-1 text-[10px] text-muted-foreground"><BookOpen size={11} />Reading</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <article className="space-y-5 p-4 sm:p-6">
+      <header className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        {imageUrl && (
+          <div className="bg-gradient-to-br from-primary/10 via-muted/40 to-background p-3 sm:p-4">
+            <img
+              src={imageUrl}
+              alt={article.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={(event) => { event.currentTarget.style.display = "none"; }}
+              className="mx-auto max-h-72 w-full rounded-xl object-contain"
+            />
+          </div>
+        )}
+        <div className="space-y-3 p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Rss size={13} />{article.source?.title || "Unknown source"}</p>
+              <h1 className="mt-2 text-xl font-bold leading-tight tracking-tight sm:text-2xl">{article.title}</h1>
+            </div>
+            <Badge variant="secondary" className="shrink-0 gap-1"><BookOpen size={11} />Reading</Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Badge variant="outline" className="gap-1 border-current/25" style={{ color: article.source?.categoryColor || folderColor(article.source?.category || "Other") }}>
               <FolderOpen size={11} />{article.source?.category || "Other"}
             </Badge>
-        <span className="inline-flex items-center gap-1" title={`${dateInfo?.label}: ${formatDateTime(dateInfo?.date ?? null)}`}><Clock size={11} />{dateInfo?.label} {formatDateTime(dateInfo?.date ?? null)}</span>
-        {dateInfo?.label !== "Received" && <span className="inline-flex items-center gap-1" title={`Received: ${formatDateTime(article.firstSeenAt)}`}><Rss size={11} />Received {formatDateTime(article.firstSeenAt)}</span>}
-        {article.relevanceScore != null && <span>Relevance {article.relevanceScore}/10</span>}
-      </div>
+            <Badge variant="outline" className="gap-1">
+              <Clock size={11} />{dateInfo?.label} {formatDateTime(dateInfo?.date ?? null)}
+            </Badge>
+            {dateInfo?.label !== "Received" && <span className="inline-flex items-center gap-1"><Rss size={11} />Received {formatDate(article.firstSeenAt)}</span>}
+            {article.relevanceScore != null && <Badge variant="secondary">Relevance {article.relevanceScore}/10</Badge>}
+            {article.githubStars != null && <Badge variant="outline">★ {article.githubStars.toLocaleString()}</Badge>}
+            {article.githubForks != null && <Badge variant="outline">⑂ {article.githubForks.toLocaleString()}</Badge>}
+          </div>
+        </div>
+      </header>
       <Button onClick={onSummarize} disabled={summaryLoading || Boolean(article.aiSummary)} className="w-full">
         {summaryLoading ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Sparkles size={14} className="mr-2" />}
         {article.aiSummary ? "AI summary ready" : summaryLoading ? "Generating summary…" : article.processingStatus === "failed" ? "Retry AI summary" : "Generate AI summary"}
       </Button>
       {summaryError && <p role="alert" className="text-xs text-destructive">{summaryError}</p>}
       {article.aiSummary && <section className="rounded-xl border border-primary/30 bg-primary/5 p-4"><h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />AI Summary</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{article.aiSummary}</p>{article.relevanceExplanation && <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-muted-foreground">{article.relevanceExplanation}</p>}</section>}
-      {(article.summary || article.excerpt) && <section><h2 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"><Newspaper size={13} />RSS preview</h2><div className="rss-content text-sm leading-relaxed text-foreground/85 [&_img]:my-3 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-lg [&_p]:my-3 [&_a]:text-primary [&_a]:underline" dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(article.excerpt || article.summary) }} /></section>}
-      <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 text-xs text-muted-foreground">Some GitHub and RSS sources publish only a short preview. Load the publisher page text when available.</p>
+      {(article.summary || article.excerpt) && (
+        <section className="overflow-hidden rounded-2xl border border-border bg-card">
+          <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold"><Newspaper size={15} className="text-primary" />Publisher preview</h2>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">Article text and media included by the RSS feed</p>
+            </div>
+            <Badge variant="outline" className="shrink-0">RSS</Badge>
+          </div>
+          <div
+            className="rss-content max-w-full overflow-x-auto p-4 text-sm leading-7 text-foreground/85 sm:p-5 [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/40 [&_blockquote]:pl-4 [&_h2]:mb-3 [&_h2]:mt-7 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_img]:mx-auto [&_img]:my-5 [&_img]:block [&_img]:max-h-[28rem] [&_img]:w-full [&_img]:rounded-xl [&_img]:border [&_img]:border-border [&_img]:object-contain [&_li]:ml-5 [&_li]:list-disc [&_ol_li]:list-decimal [&_p]:my-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:my-4 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-4"
+            dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(article.excerpt || article.summary) }}
+          />
+        </section>
+      )}
+      <section className="space-y-3 rounded-2xl border border-border bg-muted/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-sm font-semibold"><FileText size={14} className="text-primary" />Full article</h2>
+            <p className="mt-1 text-xs text-muted-foreground">Load the publisher page when this feed contains only a preview.</p>
+          </div>
           <Button size="sm" variant="outline" onClick={() => void loadFullText()} disabled={loadingFullText} className="shrink-0">
             {loadingFullText ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <FileText size={14} className="mr-1.5" />}
             {loadingFullText ? "Loading article…" : fullText ? "Reload full article" : "Load full article"}
           </Button>
         </div>
-        {fullText && <div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Full article</h2><div className="rss-content max-w-full overflow-x-auto text-sm leading-relaxed text-foreground/85 [&_img]:my-3 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-lg [&_p]:my-3 [&_a]:text-primary [&_a]:underline" dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(fullText) }} /></div>}
+        {fullText && <div className="rss-content max-w-full overflow-x-auto border-t border-border pt-4 text-sm leading-7 text-foreground/85 [&_a]:text-primary [&_a]:underline [&_img]:mx-auto [&_img]:my-5 [&_img]:block [&_img]:max-h-[28rem] [&_img]:w-full [&_img]:rounded-xl [&_img]:object-contain [&_p]:my-4" dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(fullText) }} />}
       </section>
-      <a href={article.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted"><ExternalLink size={13} />Read full article at {article.source?.title || "source"}</a>
+      <a href={article.url} target="_blank" rel="noopener noreferrer" className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3 text-sm font-semibold text-primary transition-colors hover:bg-primary/10"><ExternalLink size={15} />Read original article</a>
     </article>
   );
 }
@@ -215,6 +263,8 @@ const ArticleItem = memo(function ArticleItem({
 }) {
   const githubTopics = article.githubTopics ?? [];
   const dateInfo = articleDate(article);
+  const imageUrl = normalizeRssImageUrl(article.imageUrl, article.url)
+    || rssImageUrl(article.excerpt || article.summary, article.url);
   const handleBookmark = (e: React.MouseEvent) => {
     e.stopPropagation();
     onBookmark(article.id);
@@ -233,49 +283,64 @@ const ArticleItem = memo(function ArticleItem({
         }
       }}
       className={cn(
-        "w-full flex items-start gap-3 rounded-xl border border-border bg-card p-3 transition-colors hover:border-primary/30 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        isSelected ? "bg-primary/5 border-primary/50" : "border-l-2 border-l-border",
-        article.bookmarked && "border-l-primary"
+        "group flex w-full items-start gap-3 rounded-2xl border border-border border-l-4 border-l-transparent bg-card p-3 transition-all hover:border-primary/30 hover:bg-muted/40 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isSelected && "border-primary/50 border-l-primary bg-primary/5 shadow-sm",
+        article.bookmarked && !isSelected && "border-l-primary/70"
       )}
       aria-pressed={isSelected}
     >
+      <div aria-hidden="true" className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-gradient-to-br from-primary/15 via-muted to-primary/5 sm:h-24 sm:w-28">
+        <div className="absolute inset-0 flex items-center justify-center text-primary/50">
+          <Newspaper size={23} strokeWidth={1.5} />
+        </div>
+        {imageUrl && (
+          <img
+            src={imageUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={(event) => { event.currentTarget.style.display = "none"; }}
+            className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        )}
+      </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
           {article.source?.category && (
-              <Badge variant="outline" className="gap-1 px-1.5 py-0.5 border-current/25" style={{ color: article.source.categoryColor || folderColor(article.source.category) }}>
-                <FolderOpen size={10} style={{ color: article.source.categoryColor || folderColor(article.source.category) }} />
+            <Badge variant="outline" className="gap-1 border-current/25 px-1.5 py-0.5" style={{ color: article.source.categoryColor || folderColor(article.source.category) }}>
+              <FolderOpen size={10} />
               {article.source.category}
             </Badge>
           )}
           <span className="inline-flex items-center gap-1" title={`${dateInfo.label} ${formatPublishedDate(dateInfo.date)}`}>
-            <Clock size={10} /> {dateInfo.label} {formatPublishedDate(dateInfo.date)}
+            <Clock size={10} />{dateInfo.label} {formatPublishedDate(dateInfo.date)}
           </span>
-          {article.processingStatus === "failed" && (
-            <span className="text-destructive">Lỗi AI</span>
-          )}
+          {article.processingStatus === "failed" && <Badge variant="destructive" className="px-1.5 py-0.5">Lỗi AI</Badge>}
+          {article.relevanceScore != null && <Badge variant="secondary" className="px-1.5 py-0.5">{article.relevanceScore}/10</Badge>}
         </div>
-        <h3 className="mt-1 text-sm font-semibold text-foreground leading-snug">
+        <h3 className="mt-2 text-sm font-bold leading-snug text-foreground transition-colors group-hover:text-primary sm:text-[0.95rem]">
           {article.title}
         </h3>
         {(article.summary || article.excerpt) && (
-          <p className="mt-1.5 line-clamp-2 text-sm text-muted-foreground">
-            {rssPlainText(article.excerpt || article.summary)}
+          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+            {rssPlainText(article.summary || article.excerpt)}
           </p>
         )}
         {(article.githubStars != null || article.githubForks != null || githubTopics.length > 0) && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-            {article.githubStars != null && <span title="GitHub stars">⭐ {article.githubStars.toLocaleString()}</span>}
-            {article.githubForks != null && <span title="GitHub forks">🍴 {article.githubForks.toLocaleString()}</span>}
-            {githubTopics.length > 0 && <span className="max-w-full truncate" title={githubTopics.join(", ")}>🗂️ {githubTopics.join(", ")}</span>}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {article.githubStars != null && <span className="rounded-full border border-amber-500/20 bg-amber-500/5 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300" title="GitHub stars">★ {article.githubStars.toLocaleString()}</span>}
+            {article.githubForks != null && <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground" title="GitHub forks">⑂ {article.githubForks.toLocaleString()}</span>}
+            {githubTopics.slice(0, 2).map((topic) => <span key={topic} className="max-w-32 truncate rounded-full border border-primary/15 bg-primary/5 px-2 py-0.5 text-[10px] text-primary" title={topic}>{topic}</span>)}
           </div>
         )}
-        <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-          <span className="min-w-0 truncate max-w-[145px]">{article.source?.title || "Nguồn không xác định"}</span>
-          {dateInfo.label !== "Received" && <span className="shrink-0" title={`Received ${formatDateTime(article.firstSeenAt)}`}>Received {formatDate(article.firstSeenAt)}</span>}
-          <div className="flex items-center gap-1.5">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[10px] text-muted-foreground">
+          <span className="min-w-0 truncate font-medium">{article.source?.title || "Nguồn không xác định"}</span>
+          {dateInfo.label !== "Received" && <span className="hidden shrink-0 sm:inline" title={`Received ${formatDateTime(article.firstSeenAt)}`}>Received {formatDate(article.firstSeenAt)}</span>}
+          <div className="flex shrink-0 items-center gap-1">
             <button
               onClick={handleBookmark}
-              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-muted transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-muted transition-colors"
               title={article.bookmarked ? "Bỏ lưu" : "Lưu bài viết"}
               aria-label={article.bookmarked ? "Bỏ lưu" : "Lưu bài viết"}
             >
@@ -290,7 +355,7 @@ const ArticleItem = memo(function ArticleItem({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-muted transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-muted transition-colors"
               title="Mở bài gốc"
               aria-label="Mở bài gốc"
             >

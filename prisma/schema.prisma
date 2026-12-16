@@ -59,6 +59,7 @@ model Article {
   canonicalUrl         String // normalized URL used for dedup
   excerpt              String?   @db.Text
   summary              String?   @db.Text // publisher excerpt
+  imageUrl             String?
   aiSummary            String?   @db.Text // AI-generated summary
   relevanceScore       Float? // 0-10 relevance score (AI interpretation)
   relevanceExplanation String? // "why it matters" explanation

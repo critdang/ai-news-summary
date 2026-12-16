@@ -42,6 +42,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ConnectorSourceManager } from "@/components/settings/ConnectorSourceManager";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
+import { GITHUB_BLOG_FEED, isGitHubBlogFeedUrl } from "@/lib/githubBlogFeeds";
 import { toast } from "sonner";
 
 type Source = {
@@ -157,6 +158,7 @@ export default function SettingsPage() {
     () => allocateSourceArticleLimits(sources, preferences.maxArticlesPerRun),
     [sources, preferences.maxArticlesPerRun]
   );
+  const hasGitHubBlogFeed = sources.some((source) => isGitHubBlogFeedUrl(source.url));
   const selectedProviderStatus = providerStatuses[preferences.aiProvider];
   const selectedCredentialProvider = preferences.aiProvider === "gemini" ? "gemini" : "groq";
   const selectedModelAvailable = selectedProviderStatus.state === "available"
@@ -171,6 +173,7 @@ export default function SettingsPage() {
   const [newTitle, setNewTitle] = useState("");
   const [newCategory, setNewCategory] = useState("");
   const [adding, setAdding] = useState(false);
+  const [addingGitHubBlogFeed, setAddingGitHubBlogFeed] = useState(false);
 
   const fetchSources = useCallback(async () => {
     try {
@@ -450,6 +453,28 @@ export default function SettingsPage() {
     }
   };
 
+  const handleAddGitHubBlogFeed = async () => {
+    setError(null);
+    setAddingGitHubBlogFeed(true);
+    try {
+      const res = await fetch("/api/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(GITHUB_BLOG_FEED),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add GitHub Blog feed");
+      await Promise.all([fetchSources(), fetchFolders()]);
+      toast.success(`“${data.data.title}” is now in your feeds`);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Failed to add GitHub Blog feed";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setAddingGitHubBlogFeed(false);
+    }
+  };
+
   const handleDeleteSource = async () => {
     if (
       !window.confirm(
@@ -571,6 +596,26 @@ export default function SettingsPage() {
                       onClick={() => void handleToggleGitHubEnrichment()}
                     >
                       {preferences.githubEnrichmentEnabled ? "Enabled" : "Disabled"}
+                    </Button>
+                  </CardContent>
+                </Card>
+                <Card className="overflow-hidden border-primary/25 bg-gradient-to-br from-primary/5 via-background to-muted/30">
+                  <CardHeader className="flex flex-row items-start gap-3 py-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <Rss size={17} />
+                    </div>
+                    <div className="min-w-0">
+                      <CardTitle className="text-sm">GitHub Blog · all topics</CardTitle>
+                      <p className="mt-1 text-xs text-muted-foreground">AI &amp; ML, developer skills, open source, and GitHub news in one feed.</p>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-0">
+                    <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
+                      GitHub currently redirects its section RSS links to this full feed. Adding it once avoids duplicate articles. After adding, refresh All Feeds to fetch its latest posts.
+                    </p>
+                    <Button type="button" onClick={() => void handleAddGitHubBlogFeed()} disabled={addingGitHubBlogFeed || hasGitHubBlogFeed} className="shrink-0">
+                      {addingGitHubBlogFeed ? <Loader2 size={14} className="mr-2 animate-spin" /> : hasGitHubBlogFeed ? <CheckCircle2 size={14} className="mr-2" /> : <Plus size={14} className="mr-2" />}
+                      {addingGitHubBlogFeed ? "Adding…" : hasGitHubBlogFeed ? "Already in your feeds" : "Add GitHub Blog"}
                     </Button>
                   </CardContent>
                 </Card>

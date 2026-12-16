@@ -50,8 +50,9 @@ The root is the Next.js application root. The main UI routes include `/`,
 - **RSS ingestion:** `scripts/ingest.ts` is used by both the local CLI and
   `/api/cron/ingest`. It reads each user's sources/preferences, fetches feeds
   with bounded concurrency, canonicalizes and deduplicates URLs, stores
-  metadata, and records run/feed-health results. Individual feed failures do
-  not stop other feeds. This path does not call AI.
+  metadata, bounded publisher excerpts, and optional featured-image URLs, and
+  records run/feed-health results. Individual feed failures do not stop other
+  feeds. This path does not call AI.
 - **Retention:** `scripts/cleanup.ts` is used by local cleanup and
   `/api/cron/cleanup`. The Cron route applies cleanup; local invocation previews
   unless `--apply` is passed. Eligibility preserves bookmarks and notes.

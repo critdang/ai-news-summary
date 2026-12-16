@@ -105,6 +105,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       canonicalUrl: a.canonicalUrl,
       excerpt: a.excerpt,
       summary: a.summary,
+      imageUrl: a.imageUrl,
       aiSummary: a.aiSummary,
       relevanceScore: a.relevanceScore,
       relevanceExplanation: a.relevanceExplanation,

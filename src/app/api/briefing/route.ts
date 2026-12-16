@@ -81,6 +81,7 @@ async function fetchSelectedSources(
       await updateSourceHealth(source.id);
       const candidates: Array<{
         canonicalUrl: string; title: string; url: string; excerpt: string | null; summary: string | null;
+        imageUrl: string | null;
         publishedAt: Date | null; sourceId: string; githubStars: number | null; githubForks: number | null;
         githubTopics: string[]; githubUpdatedAt: Date | null;
       }> = [];
@@ -101,6 +102,7 @@ async function fetchSelectedSources(
           url: canonicalUrl,
           excerpt: excerpt?.slice(0, 2_000) ?? null,
           summary: item.summary?.slice(0, 500) ?? null,
+          imageUrl: item.imageUrl,
           publishedAt: item.publishedAt,
           sourceId: source.id,
           githubStars: github?.stars ?? null,
@@ -133,6 +135,7 @@ async function fetchSelectedSources(
           canonicalUrl: candidate.canonicalUrl,
           excerpt: candidate.excerpt,
           summary: candidate.summary,
+          imageUrl: candidate.imageUrl,
           publishedAt: candidate.publishedAt,
           sourceId: candidate.sourceId,
           processingStatus: "pending",

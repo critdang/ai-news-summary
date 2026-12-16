@@ -1,5 +1,6 @@
 import Parser from "rss-parser";
 import { validateFeedUrl } from "../utils/url-validator.ts";
+import { normalizeRssImageUrl } from "./imageUrl";
 import { safeFetchText } from "../utils/safe-fetch.ts";
 import { cleanTrackingParams } from "../utils/url-cleaner.ts";
 
@@ -36,26 +37,32 @@ export type ParsedFeedItem = {
   enclosureDuration: string | null;
 };
 
-function extractImage(item: Record<string, unknown>): string | null {
+function extractImage(item: Record<string, unknown>, baseUrl: string): string | null {
+  const imageUrls: string[] = [];
+
   // Try media:content
   const mc = item.mediaContent as Record<string, unknown> | undefined;
   if (mc) {
     const attrs = mc.$ as Record<string, string> | undefined;
-    if (attrs?.url) return attrs.url;
+    if (attrs?.url) imageUrls.push(attrs.url);
   }
 
   // Try enclosure
   const enc = item.enclosure as Record<string, string> | undefined;
-  if (enc?.url && enc.type?.startsWith("image")) return enc.url;
+  if (enc?.url && enc.type?.startsWith("image")) imageUrls.push(enc.url);
 
   // Try extracting from content
   const content = (item.content || item["content:encoded"]) as string | undefined;
   if (content) {
     // Match src with double, single, or no quotes (feeds vary).
     const match = content.match(/<img[^>]+src=["']?([^"'\s>]+)/i);
-    if (match) return match[1];
+    if (match) imageUrls.push(match[1]);
   }
 
+  for (const imageUrl of imageUrls) {
+    const resolved = normalizeRssImageUrl(imageUrl, baseUrl);
+    if (resolved) return resolved;
+  }
   return null;
 }
 
@@ -105,6 +112,7 @@ export async function parseFeed(url: string): Promise<ParsedFeed> {
     language: str(feed.language) || null,
     items: (feed.items || []).map((item) => {
       const raw = item as unknown as Record<string, unknown>;
+      const itemUrl = cleanTrackingParams(str(item.link) || "");
       let content = str(raw["content:encoded"]) || str(item.content) || null;
       if (content && content.length > MAX_CONTENT_LENGTH) {
         content = content.slice(0, MAX_CONTENT_LENGTH);
@@ -116,11 +124,11 @@ export async function parseFeed(url: string): Promise<ParsedFeed> {
 
       return {
         title: str(item.title) || "Untitled",
-        url: cleanTrackingParams(str(item.link) || ""),
+        url: itemUrl,
         content,
         summary: str(item.contentSnippet)?.slice(0, 500) || null,
         author: str(item.creator) || str(raw.author) || null,
-        imageUrl: extractImage(raw),
+        imageUrl: extractImage(raw, itemUrl || str(feed.link) || url),
         publishedAt: parseDate(item.isoDate),
         guid: str(raw.guid) || str(raw.id) || str(item.link) || null,
         enclosureUrl: encUrl,

@@ -14,10 +14,11 @@ for provenance.
   categories, preferences, and ingestion history.
 - RSS/Atom source management, a three-panel article reader, search/filtering,
   bookmarks/notes, keyboard navigation, feed health, and run diagnostics.
-- RSS ingestion stores article metadata and publisher excerpts; article AI
-  summaries are generated on request. Daily Briefing is generated on request
-  for all saved-feed articles matching the selected time/category range (or a
-  submitted article URL), and is not archived.
+- RSS ingestion stores article metadata, publisher excerpts, and an optional
+  featured-image URL; the reader presents image-led cards and a formatted
+  publisher preview. Article AI summaries are generated on request. Daily
+  Briefing is generated on request for all saved-feed articles matching the
+  selected time/category range (or a submitted article URL), and is not archived.
 - Settings for summary language, AI provider/model and credentials, retention,
   ingestion frequency/budget, and GitHub RSS enrichment.
 - Discover → Projects searches public GitHub repositories and stores project

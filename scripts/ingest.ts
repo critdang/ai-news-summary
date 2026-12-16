@@ -378,6 +378,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
         canonicalUrl: candidate.canonicalUrl,
         excerpt: candidate.excerpt,
         summary: candidate.summary,
+        imageUrl: candidate.imageUrl,
         publishedAt: candidate.publishedAt ? new Date(candidate.publishedAt) : null,
         sourceId: candidate.sourceId,
         processingStatus: "pending",
