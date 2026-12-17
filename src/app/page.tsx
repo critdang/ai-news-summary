@@ -57,7 +57,11 @@ import {
   rssPlainText,
   sanitizeRssHtml,
 } from "@/lib/rss/displayContent";
-import { normalizeRssImageUrl, rssImageUrl } from "@/lib/rss/imageUrl";
+import {
+  githubRepositoryAvatarUrl,
+  normalizeRssImageUrl,
+  rssImageUrl,
+} from "@/lib/rss/imageUrl";
 import {
   GITHUB_BLOG_TOPICS,
   isGitHubBlogFeedUrl,
@@ -115,6 +119,103 @@ function folderColor(name: string): string {
   return `hsl(${Math.abs(hash) % 360} 58% 45%)`;
 }
 
+function RepositoryOverview({
+  articleId,
+  fallbackContent,
+}: {
+  articleId: string;
+  fallbackContent: string;
+}) {
+  const [overview, setOverview] = useState<{
+    whatItIs: string;
+    whatItDoes: string | null;
+    howItWorks: string | null;
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`/api/articles/${articleId}/content`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body = await response.json() as {
+          data?: {
+            overview?: {
+              whatItIs: string;
+              whatItDoes: string | null;
+              howItWorks: string | null;
+            } | null;
+          };
+          error?: string;
+        };
+        if (!response.ok) throw new Error(body.error || "Could not load repository README");
+        if (body.data?.overview) {
+          setOverview(body.data.overview);
+        } else {
+          setError("Could not extract a README overview. Showing the feed description instead.");
+        }
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(cause instanceof Error
+          ? cause.message
+          : "Could not load repository README. Showing the feed description instead.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [articleId]);
+
+  return (
+    <>
+      {loading && (
+        <p role="status" className="flex items-center gap-2 px-4 pt-4 text-sm text-muted-foreground sm:px-6">
+          <Loader2 size={14} className="animate-spin" />Loading the repository README…
+        </p>
+      )}
+      {overview ? (
+        <div className="space-y-3 p-4 sm:p-6">
+          <section className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4 sm:p-5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">What it is</h3>
+            <p className="mt-2 text-lg font-semibold leading-7 text-foreground">{overview.whatItIs}</p>
+          </section>
+          {(overview.whatItDoes || overview.howItWorks) && (
+            <div className="grid gap-3 md:grid-cols-2">
+              {overview.whatItDoes && (
+                <section className="rounded-xl border border-border bg-muted/20 p-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">What it does</h3>
+                  <p className="mt-2 text-sm leading-6 text-foreground/85">{overview.whatItDoes}</p>
+                </section>
+              )}
+              {overview.howItWorks && (
+                <section className="rounded-xl border border-border bg-muted/20 p-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">How it works</h3>
+                  <p className="mt-2 whitespace-pre-line text-sm leading-6 text-foreground/85">{overview.howItWorks}</p>
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div
+          className="rss-content max-w-full overflow-x-auto p-4 text-base leading-8 text-foreground/85 sm:p-6 [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/40 [&_blockquote]:pl-4 [&_h2]:mb-3 [&_h2]:mt-7 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_img]:mx-auto [&_img]:my-5 [&_img]:block [&_img]:max-h-[28rem] [&_img]:w-full [&_img]:rounded-xl [&_img]:border [&_img]:border-border [&_img]:object-contain [&_li]:ml-5 [&_li]:list-disc [&_ol_li]:list-decimal [&_p]:my-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:my-4 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-4"
+          dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(fallbackContent) }}
+        />
+      )}
+      {error && (
+        <p role="status" className="border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-6">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 function ArticleReaderPanel({
   article,
   summaryLoading,
@@ -129,9 +230,27 @@ function ArticleReaderPanel({
   const [fullText, setFullText] = useState<string | null>(null);
   const [loadingFullText, setLoadingFullText] = useState(false);
   const dateInfo = article ? articleDate(article) : null;
+  const githubAvatarUrl = article ? githubRepositoryAvatarUrl(article.url) : null;
+  const isGitHubRepositoryArticle = Boolean(githubAvatarUrl);
   const imageUrl = article
-    ? normalizeRssImageUrl(article.imageUrl, article.url) || rssImageUrl(article.excerpt || article.summary, article.url)
+    ? normalizeRssImageUrl(article.imageUrl, article.url)
+      || rssImageUrl(article.excerpt || article.summary, article.url)
+      || githubAvatarUrl
     : null;
+  const handleImageError = (event: React.SyntheticEvent<HTMLImageElement>) => {
+    const image = event.currentTarget;
+    if (githubAvatarUrl && imageUrl !== githubAvatarUrl && image.dataset.fallbackAttempted !== "true") {
+      image.dataset.fallbackAttempted = "true";
+      image.src = githubAvatarUrl;
+      return;
+    }
+    image.style.display = "none";
+  };
+  const publisherSummary = article?.summary ? rssPlainText(article.summary) : "";
+  const publisherExcerpt = article?.excerpt ? rssPlainText(article.excerpt) : "";
+  const hasDistinctPublisherSummary =
+    Boolean(publisherSummary && publisherExcerpt) &&
+    !publisherExcerpt.toLowerCase().includes(publisherSummary.toLowerCase());
   const loadFullText = async () => {
     if (!article || loadingFullText) return;
     setLoadingFullText(true);
@@ -170,7 +289,7 @@ function ArticleReaderPanel({
               alt={article.title}
               loading="lazy"
               referrerPolicy="no-referrer"
-              onError={(event) => { event.currentTarget.style.display = "none"; }}
+              onError={handleImageError}
               className="mx-auto max-h-72 w-full rounded-xl object-contain"
             />
           </div>
@@ -210,19 +329,33 @@ function ArticleReaderPanel({
       </Button>
       {summaryError && <p role="alert" className="text-xs text-destructive">{summaryError}</p>}
       {article.aiSummary && <section className="rounded-xl border border-primary/30 bg-primary/5 p-4"><h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />AI Summary</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{article.aiSummary}</p>{article.relevanceExplanation && <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-muted-foreground">{article.relevanceExplanation}</p>}</section>}
-      {(article.summary || article.excerpt) && (
+      {(article.summary || article.excerpt || isGitHubRepositoryArticle) && (
         <section className="overflow-hidden rounded-2xl border border-border bg-card">
           <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3">
             <div>
-              <h2 className="flex items-center gap-2 text-sm font-semibold"><Newspaper size={15} className="text-primary" />Publisher preview</h2>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">Article text and media included by the RSS feed</p>
+              <h2 className="flex items-center gap-2 text-sm font-semibold"><Newspaper size={15} className="text-primary" />{isGitHubRepositoryArticle ? "Project overview" : "Publisher preview"}</h2>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">{isGitHubRepositoryArticle ? "A longer introduction from the repository README" : "Article text and media included by the RSS feed"}</p>
             </div>
-            <Badge variant="outline" className="shrink-0">RSS</Badge>
+            <Badge variant="outline" className="shrink-0">{isGitHubRepositoryArticle ? "README" : "RSS"}</Badge>
           </div>
-          <div
-            className="rss-content max-w-full overflow-x-auto p-4 text-sm leading-7 text-foreground/85 sm:p-5 [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/40 [&_blockquote]:pl-4 [&_h2]:mb-3 [&_h2]:mt-7 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_img]:mx-auto [&_img]:my-5 [&_img]:block [&_img]:max-h-[28rem] [&_img]:w-full [&_img]:rounded-xl [&_img]:border [&_img]:border-border [&_img]:object-contain [&_li]:ml-5 [&_li]:list-disc [&_ol_li]:list-decimal [&_p]:my-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:my-4 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-4"
-            dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(article.excerpt || article.summary) }}
-          />
+          {hasDistinctPublisherSummary && !isGitHubRepositoryArticle && (
+            <div className="border-b border-border bg-primary/[0.03] px-4 py-4 sm:px-6">
+              <p className="text-xs font-semibold uppercase tracking-wide text-primary">{isGitHubRepositoryArticle ? "What this project is" : "In brief"}</p>
+              <p className="mt-1.5 text-base leading-7 text-foreground">{publisherSummary}</p>
+            </div>
+          )}
+          {isGitHubRepositoryArticle ? (
+            <RepositoryOverview
+              key={article.id}
+              articleId={article.id}
+              fallbackContent={article.excerpt || article.summary || ""}
+            />
+          ) : (
+            <div
+              className="rss-content max-w-full overflow-x-auto p-4 text-base leading-8 text-foreground/85 sm:p-6 [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/40 [&_blockquote]:pl-4 [&_h2]:mb-3 [&_h2]:mt-7 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_img]:mx-auto [&_img]:my-5 [&_img]:block [&_img]:max-h-[28rem] [&_img]:w-full [&_img]:rounded-xl [&_img]:border [&_img]:border-border [&_img]:object-contain [&_li]:ml-5 [&_li]:list-disc [&_ol_li]:list-decimal [&_p]:my-4 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:my-4 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-4"
+              dangerouslySetInnerHTML={{ __html: sanitizeRssHtml(article.excerpt || article.summary) }}
+            />
+          )}
         </section>
       )}
       <section className="space-y-3 rounded-2xl border border-border bg-muted/20 p-4">
@@ -276,8 +409,19 @@ const ArticleItem = memo(function ArticleItem({
   const githubTopics = article.githubTopics ?? [];
   const blogTopics = article.githubBlogTopics ?? [];
   const dateInfo = articleDate(article);
+  const imageFallbackUrl = githubRepositoryAvatarUrl(article.url);
   const imageUrl = normalizeRssImageUrl(article.imageUrl, article.url)
-    || rssImageUrl(article.excerpt || article.summary, article.url);
+    || rssImageUrl(article.excerpt || article.summary, article.url)
+    || imageFallbackUrl;
+  const handleImageError = (event: React.SyntheticEvent<HTMLImageElement>) => {
+    const image = event.currentTarget;
+    if (imageFallbackUrl && imageUrl !== imageFallbackUrl && image.dataset.fallbackAttempted !== "true") {
+      image.dataset.fallbackAttempted = "true";
+      image.src = imageFallbackUrl;
+      return;
+    }
+    image.style.display = "none";
+  };
   const handleBookmark = (e: React.MouseEvent) => {
     e.stopPropagation();
     onBookmark(article.id);
@@ -313,7 +457,7 @@ const ArticleItem = memo(function ArticleItem({
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={(event) => { event.currentTarget.style.display = "none"; }}
+            onError={handleImageError}
             className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
         )}

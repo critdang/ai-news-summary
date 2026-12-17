@@ -1,6 +1,7 @@
 import { parseFeed } from "@/lib/rss/parser";
 import { safeFetchText } from "@/lib/utils/safe-fetch";
 import {
+  extractGitHubRepositoryOverview,
   fetchGitHubTrendingRepositoryDetails,
   fetchGitHubTrending,
   githubTrendingSelectionSchema,
@@ -117,7 +118,28 @@ describe("GitHub Trending RSS", () => {
     });
   });
 
-  it("caps extracted README overview text at 2,500 characters", async () => {
+  it("extracts a fuller nested README introduction without setup instructions", () => {
+    const overview = extractGitHubRepositoryOverview([
+      '<div class="markdown-body">',
+      "<h1>QM</h1>",
+      "<p><a>Quickstart</a> · <a>How it works</a> · <a>Security</a> · <a>Customize</a> · <a>Contribute</a> · <a>Docs</a></p>",
+      "<p>A multiplayer agent harness for teams in Slack and on the web.</p>",
+      "<p>Self-host always-on agents in your own cloud, with your own model keys.</p>",
+      "<p>Teammates message QM in Slack or the web app to run code, query connected tools, publish internal web apps, and automate scheduled work. Each person gets an isolated scope with a sandbox and Postgres keeps conversation state.</p>",
+      "<p>Unlike vendor-hosted agents, this runs in your own infrastructure.</p>",
+      "<h2>Installation</h2>",
+      "<p>Do not include setup steps.</p>",
+      "</div>",
+    ].join(""), "owner/project");
+
+    expect(overview).toEqual({
+      whatItIs: "A multiplayer agent harness for teams in Slack and on the web.",
+      whatItDoes: "Teammates message QM in Slack or the web app to run code, query connected tools, publish internal web apps, and automate scheduled work.",
+      howItWorks: "Self-host always-on agents in your own cloud, with your own model keys.\n\nEach person gets an isolated scope with a sandbox and Postgres keeps conversation state.",
+    });
+  });
+
+  it("allows All News to use longer READMEs while keeping Discover overviews unchanged", async () => {
     mockParseFeed.mockResolvedValue({
       items: [{
         url: "https://github.com/owner/project",
@@ -132,6 +154,15 @@ describe("GitHub Trending RSS", () => {
     }, "owner/project");
 
     expect(details?.overview?.length).toBeLessThanOrEqual(2_500);
+
+    const longReadme = [
+      `<p>A project for teams ${"intro ".repeat(200)}</p>`,
+      `<p>It lets teams manage and automate workflows ${"feature ".repeat(300)}</p>`,
+      `<p>It runs in your own cloud with your model keys ${"operation ".repeat(450)}</p>`,
+    ].join("");
+    const articleOverview = extractGitHubRepositoryOverview(longReadme, "owner/project");
+    expect(JSON.stringify(articleOverview).length).toBeGreaterThan(2_500);
+    expect(JSON.stringify(articleOverview).length).toBeLessThanOrEqual(6_000);
   });
 
   it("accepts punctuation used by upstream language slugs", () => {

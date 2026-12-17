@@ -59,6 +59,12 @@ export type GitHubTrendingRepositoryDetails = {
   generatedAt: string | null;
 };
 
+export type GitHubRepositoryOverviewSections = {
+  whatItIs: string;
+  whatItDoes: string | null;
+  howItWorks: string | null;
+};
+
 type FeedManifest = z.infer<typeof manifestSchema>;
 
 let cachedManifest: { expiresAt: number; manifest: FeedManifest } | null = null;
@@ -163,22 +169,32 @@ function repositoryOverview(
     OVERVIEW_STOP_HEADING.test($(node).text().trim()),
   );
   if (stopHeading) {
-    let section = $(stopHeading);
+    const heading = $(stopHeading);
+    heading.nextAll().remove();
+    const parent = heading.parent();
+    heading.remove();
+    let section = parent;
     const body = $("body").first()[0];
     while (section.parent().length && section.parent()[0] !== body) {
+      section.nextAll().remove();
       section = section.parent();
     }
     section.nextAll().remove();
-    section.remove();
   }
 
   $("h1, h2, h3, h4, p, li, blockquote, div, br").each((_, node) => {
-    $(node).prepend(" ").append(" ");
+    $(node).prepend("\n").append("\n");
   });
-  let overview = $("body").text().replace(/\s+/g, " ").trim();
-  if (overview.length > 2_500) {
-    const end = overview.lastIndexOf(" ", 2_500);
-    overview = overview.slice(0, end > 0 ? end : 2_500);
+  let overview = $("body").text()
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (overview.length > 6_000) {
+    const lineEnd = overview.lastIndexOf("\n", 6_000);
+    const wordEnd = overview.lastIndexOf(" ", 6_000);
+    const end = lineEnd > 0 ? lineEnd : wordEnd;
+    overview = overview.slice(0, end > 0 ? end : 6_000);
   }
 
   const image = $("img[src]").toArray().find((node) => {
@@ -192,6 +208,58 @@ function repositoryOverview(
     overview,
     imageUrl: source ? safeDisplayImageUrl(source, repositoryUrl) : null,
     imageAlt: image ? ($(image).attr("alt")?.trim().slice(0, 200) || null) : null,
+  };
+}
+
+export function extractGitHubRepositoryOverview(
+  content: string,
+  fullName: string,
+): GitHubRepositoryOverviewSections | null {
+  const parsedFullName = githubTrendingRepositoryNameSchema.safeParse(fullName);
+  if (!parsedFullName.success) return null;
+  const paragraphs = repositoryOverview(content, parsedFullName.data).overview
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => {
+      if (!paragraph || /^(?:unlike|compared (?:to|with))\b/i.test(paragraph)) return false;
+      const words = paragraph.split(/\s+/);
+      if (words.length <= 3 && !/[.!?]/.test(paragraph)) return false;
+      const navigationItems = paragraph.split(/\s*[·|•]\s*/);
+      return !(
+        navigationItems.length >= 3
+        && navigationItems.every((item) =>
+          /^(?:quick\s*start|how it works|security|customi[sz]e|contribute|docs?)$/i.test(item),
+        )
+      );
+    });
+
+  const [whatItIs, ...details] = paragraphs;
+  if (!whatItIs) return null;
+
+  const sentences = details.flatMap((paragraph) =>
+    paragraph.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((sentence) => sentence.trim()) ?? [],
+  );
+  const isHowItWorks = (sentence: string) =>
+    /\b(?:self[- ]host|infrastructure|own (?:cloud|model|keys)|postgres|sandbox|isolated scope|database|model provider)\b/i.test(sentence);
+  const isWhatItDoes = (sentence: string) =>
+    /\b(?:lets?|allows?|enables?|supports?|helps?|message|run code|query|publish|automate|create|manage)\b/i.test(sentence);
+  const howItWorksSentences = sentences.filter(isHowItWorks);
+  const whatItDoesSentences = sentences.filter((sentence) =>
+    isWhatItDoes(sentence) && !isHowItWorks(sentence),
+  );
+  const otherSentences = sentences.filter((sentence) =>
+    !isHowItWorks(sentence) && !isWhatItDoes(sentence),
+  );
+  const truncate = (text: string, maxLength: number) => {
+    if (text.length <= maxLength) return text;
+    const end = text.lastIndexOf(" ", maxLength);
+    return text.slice(0, end > 0 ? end : maxLength);
+  };
+
+  return {
+    whatItIs: truncate(whatItIs, 500),
+    whatItDoes: truncate((whatItDoesSentences[0] ?? otherSentences[0] ?? ""), 2_000) || null,
+    howItWorks: truncate(howItWorksSentences.join("\n\n"), 3_000) || null,
   };
 }
 
@@ -211,9 +279,15 @@ export async function fetchGitHubTrendingRepositoryDetails(
   const detail = item.content
     ? repositoryOverview(item.content, parsedFullName)
     : { overview: "", imageUrl: null, imageAlt: null };
+  const compactOverview = detail.overview.replace(/\s+/g, " ").trim();
+  const overviewEnd = compactOverview.length > 2_500
+    ? compactOverview.lastIndexOf(" ", 2_500)
+    : compactOverview.length;
   const owner = parsedFullName.split("/")[0];
   return {
-    overview: detail.overview || null,
+    overview: compactOverview
+      ? compactOverview.slice(0, overviewEnd > 0 ? overviewEnd : 2_500)
+      : null,
     summary: item.summary?.trim().slice(0, 500) || null,
     imageUrl: detail.imageUrl ?? `https://github.com/${owner}.png?size=256`,
     imageAlt: detail.imageAlt ?? `GitHub avatar for ${owner}`,

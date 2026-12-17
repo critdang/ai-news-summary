@@ -51,8 +51,16 @@ The root is the Next.js application root. The main UI routes include `/`,
   `/api/cron/ingest`. It reads each user's sources/preferences, fetches feeds
   with bounded concurrency, canonicalizes and deduplicates URLs, stores
   metadata, bounded publisher excerpts, and optional featured-image URLs, and
-  records run/feed-health results. Individual feed failures do not stop other
-  feeds. This path does not call AI.
+  refreshes available RSS text, publication dates, images, and GitHub metadata
+  for existing articles without replacing user notes, bookmarks, or saved AI
+  summaries. It records run/feed-health results. Individual feed failures do
+  not stop other feeds. This path does not call AI.
+- **Article content:** `/api/articles/[id]/content` authenticates and scopes
+  lookups to the current user, then uses the SSRF-safe scraper for on-demand
+  publisher content. For GitHub repository articles it also returns a bounded
+  README overview split into purpose, capabilities, and operation, excluding
+  setup sections; the reader uses the RSS description as a visible fallback
+  when a README overview is unavailable.
 - **GitHub Blog:** Scheduled ingestion ensures one canonical per-user source
   exists; section RSS aliases normalize to that same feed. The reader filters
   its articles into topic views using permalink paths, so articles stay stored

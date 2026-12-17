@@ -35,3 +35,22 @@ export function rssImageUrl(content: string | null | undefined, baseUrl?: string
   }
   return null;
 }
+
+export function githubRepositoryAvatarUrl(articleUrl: string): string | null {
+  try {
+    const url = new URL(articleUrl);
+    if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "github.com") return null;
+    const [owner, repository, ...rest] = url.pathname.split("/").filter(Boolean);
+    if (
+      rest.length > 0
+      || !owner
+      || !repository
+      || !/^[A-Za-z0-9_.-]+$/.test(owner)
+      || !/^[A-Za-z0-9_.-]+$/.test(repository)
+      || ["about", "collections", "events", "explore", "features", "login", "marketplace", "new", "organizations", "pricing", "sponsors", "topics", "trending"].includes(owner.toLowerCase())
+    ) return null;
+    return `https://github.com/${encodeURIComponent(owner)}.png?size=256`;
+  } catch {
+    return null;
+  }
+}

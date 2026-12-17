@@ -204,6 +204,7 @@ describe("fetchSourceCandidates — normalization", () => {
     mockExtractGitHubRepository.mockReturnValue("owner/repo");
     mockFetchGitHubRepositoryMetadata.mockResolvedValue({
       fullName: "owner/repo",
+      description: "A concise repository overview.",
       stars: 12,
       forks: 3,
       topics: ["news"],
@@ -213,6 +214,7 @@ describe("fetchSourceCandidates — normalization", () => {
     const result = await fetchSourceCandidates(source, 10, { enableGitHubEnrichment: true });
 
     expect(result.candidates[0].publishedAt).toBeNull();
+    expect(result.candidates[0].summary).toBe("A concise repository overview.");
     expect(result.candidates[0].githubUpdatedAt).toEqual(updatedAt);
   });
 });
@@ -270,6 +272,47 @@ describe("scheduled GitHub Blog source", () => {
       where: { sourceId: "existing-blog-source" },
       update: {},
       create: { sourceId: "existing-blog-source", consecutiveFailures: 0 },
+    });
+  });
+
+  describe("refreshing existing article content", () => {
+    it("updates newly available RSS text and images without touching user-generated fields", async () => {
+      const url = "https://github.com/heygen-com/hyperframes";
+      const publishedAt = new Date("2026-12-17T07:00:00Z");
+      const excerpt = '<p>Open-source AI video editor for agents.</p><img src="https://raw.githubusercontent.com/heygen-com/hyperframes/main/logo.png" alt="HyperFrames">';
+      mockPrisma.source.findMany.mockResolvedValue([{
+        id: "src_trending",
+        title: "GitHub Monthly Trending Repositories",
+        url: "https://example.com/trending.xml",
+        maxArticlesPerRun: null,
+        category: { name: "GitHub" },
+      }]);
+      mockParseFeed.mockResolvedValue({
+        ...mockParsedFeed,
+        items: [{
+          ...mockParsedFeed.items[0],
+          title: "heygen-com/hyperframes",
+          url,
+          content: excerpt,
+          summary: "Open-source AI video editor for agents.",
+          imageUrl: "https://raw.githubusercontent.com/heygen-com/hyperframes/main/logo.png",
+          publishedAt,
+        }],
+      });
+      mockPrisma.article.findMany.mockResolvedValue([{ canonicalUrl: canonicalizeUrl(url) }]);
+
+      await runIngestion({ scheduled: false, userId: "test-user" });
+
+      expect(mockPrisma.article.updateMany).toHaveBeenCalledWith({
+        where: { canonicalUrl: canonicalizeUrl(url), source: { userId: "test-user" } },
+        data: {
+          excerpt,
+          summary: "Open-source AI video editor for agents.",
+          imageUrl: "https://raw.githubusercontent.com/heygen-com/hyperframes/main/logo.png",
+          publishedAt,
+        },
+      });
+      expect(mockPrisma.article.createMany).not.toHaveBeenCalled();
     });
   });
 });

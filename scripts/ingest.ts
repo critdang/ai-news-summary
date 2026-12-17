@@ -217,7 +217,7 @@ export async function fetchSourceCandidates(
       category: source.category,
       sourceId: source.id,
       url: item.url,
-      summary: item.summary ?? null,
+      summary: github?.description ?? item.summary ?? null,
       imageUrl: item.imageUrl,
       githubStars: github?.stars ?? null,
       githubForks: github?.forks ?? null,
@@ -392,21 +392,35 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
   const newCandidates = candidates.filter((candidate) => !existingUrls.has(candidate.canonicalUrl));
   duplicateCount += candidates.length - newCandidates.length;
 
-  // Refresh optional GitHub counters for already-known articles too. This lets
-  // users see enrichment after enabling it without waiting for new RSS items.
-  const existingGitHubCandidates = candidates.filter((candidate) =>
-    existingUrls.has(candidate.canonicalUrl) &&
-    (candidate.githubStars !== null || candidate.githubForks !== null || candidate.githubTopics.length > 0)
-  );
-  await mapWithConcurrency(existingGitHubCandidates, 4, async (candidate) => {
+  // Refresh available feed content and optional GitHub metadata for known
+  // articles without replacing user notes, bookmarks, or saved AI summaries.
+  const existingCandidates = candidates.filter((candidate) => existingUrls.has(candidate.canonicalUrl));
+  await mapWithConcurrency(existingCandidates, 4, async (candidate) => {
+    const data: {
+      excerpt?: string;
+      summary?: string;
+      imageUrl?: string;
+      publishedAt?: Date;
+      githubStars?: number | null;
+      githubForks?: number | null;
+      githubTopics?: string[];
+      githubUpdatedAt?: Date;
+    } = {};
+    if (candidate.excerpt) data.excerpt = candidate.excerpt;
+    if (candidate.summary) data.summary = candidate.summary;
+    if (candidate.imageUrl) data.imageUrl = candidate.imageUrl;
+    if (candidate.publishedAt) data.publishedAt = new Date(candidate.publishedAt);
+    if (candidate.githubStars !== null || candidate.githubForks !== null || candidate.githubTopics.length > 0) {
+      data.githubStars = candidate.githubStars;
+      data.githubForks = candidate.githubForks;
+      data.githubTopics = candidate.githubTopics;
+      if (candidate.githubUpdatedAt) data.githubUpdatedAt = candidate.githubUpdatedAt;
+    }
+    if (Object.keys(data).length === 0) return;
+
     await prisma.article.updateMany({
       where: { canonicalUrl: candidate.canonicalUrl, source: { userId } },
-      data: {
-        githubStars: candidate.githubStars,
-        githubForks: candidate.githubForks,
-        githubTopics: candidate.githubTopics,
-        ...(candidate.githubUpdatedAt ? { githubUpdatedAt: candidate.githubUpdatedAt } : {}),
-      },
+      data,
     });
   });
 
