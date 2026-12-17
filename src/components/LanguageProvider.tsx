@@ -21,12 +21,10 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       window.localStorage.setItem("fastnews-system-language", nextLanguage);
     }
   }, []);
+  const displayLanguage = status === "unauthenticated" ? "en" : language;
 
   useEffect(() => {
-    if (status !== "authenticated") {
-      if (status === "unauthenticated") setLanguage("en");
-      return;
-    }
+    if (status !== "authenticated") return;
 
     const controller = new AbortController();
     void fetch("/api/preferences/system-language", { cache: "no-store", signal: controller.signal })
@@ -45,14 +43,17 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       });
 
     return () => controller.abort();
-  }, [status]);
+  }, [status, setLanguage]);
 
   useEffect(() => {
-    document.documentElement.lang = language;
-  }, [language]);
+    document.documentElement.lang = displayLanguage;
+  }, [displayLanguage]);
 
-  const t = useCallback((message: string) => translate(language, message), [language]);
-  const value = useMemo(() => ({ language, setLanguage, t }), [language, t]);
+  const t = useCallback((message: string) => translate(displayLanguage, message), [displayLanguage]);
+  const value = useMemo(
+    () => ({ language: displayLanguage, setLanguage, t }),
+    [displayLanguage, setLanguage, t],
+  );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
