@@ -1,5 +1,6 @@
 export type PreferencesInput = {
   language: string;
+  systemLanguage?: "en" | "vi";
   retentionDays: number;
   maxArticlesPerRun: number;
   maxArticlesPerSource?: number;
@@ -33,6 +34,14 @@ export function validatePreferencesInput(value: unknown): PreferencesValidation 
   const language = typeof input.language === "string" ? input.language.trim() : "";
   if (!/^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(language)) {
     return { ok: false, error: "Language must be a valid code such as vi or en" };
+  }
+
+  let systemLanguage: "en" | "vi" | undefined;
+  if (input.systemLanguage !== undefined) {
+    if (input.systemLanguage !== "en" && input.systemLanguage !== "vi") {
+      return { ok: false, error: "System language must be en or vi" };
+    }
+    systemLanguage = input.systemLanguage;
   }
 
   if (!Number.isInteger(input.retentionDays) || Number(input.retentionDays) < 30 || Number(input.retentionDays) > 60) {
@@ -77,6 +86,7 @@ export function validatePreferencesInput(value: unknown): PreferencesValidation 
     ok: true,
     value: {
       language,
+      ...(systemLanguage ? { systemLanguage } : {}),
       retentionDays: Number(input.retentionDays),
       maxArticlesPerRun: Number(input.maxArticlesPerRun),
       ingestionIntervalHours: input.ingestionIntervalHours,

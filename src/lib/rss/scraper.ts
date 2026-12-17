@@ -1,6 +1,8 @@
 import * as cheerio from "cheerio";
 import { validateFeedUrl } from "@/lib/utils/url-validator";
 import { safeFetchText } from "@/lib/utils/safe-fetch";
+import type { ArticleContentImage } from "./articleImages";
+import { normalizeRssImageUrl } from "./imageUrl";
 
 const CONTENT_SELECTORS = [
   "article",
@@ -48,6 +50,12 @@ const REMOVE_SELECTORS = [
   ".breadcrumb", ".breadcrumbs", ".pagination",
   ".author-bio", ".author-box",
   ".wp-block-latest-posts", ".wp-block-categories",
+  ".linkby-widget", ".related-content",
+  "[class*='InlineContentCardsContainer']", "[class*='InlineContentCard']",
+  "[class*='RelatedContent']", "[class*='RelatedStories']",
+  "[class*='Taboola']", "[class*='GoogleNews']",
+  "[class*='StyledAdUnit']", "[class*='AppPromo']", "[class*='app-promo']",
+  "[data-testid*='related']",
   '[role="navigation"]', '[role="complementary"]',
 ];
 
@@ -55,6 +63,51 @@ const MAX_BODY_SIZE = 2_000_000;
 const MAX_CONTENT_SIZE = 200_000;
 const FETCH_TIMEOUT = 15_000;
 const MIN_CONTENT_TEXT_LENGTH = 100;
+const MAX_ARTICLE_IMAGES = 8;
+const VIDEO_DURATION = /^\d{1,2}:\d{2}(?::\d{2})?$/;
+const COMMON_STORY_WORDS = new Set([
+  "after", "also", "and", "are", "been", "but", "for", "from", "has", "have",
+  "her", "his", "into", "its", "more", "not", "off", "one", "out", "over",
+  "said", "she", "that", "the", "their", "them", "they", "this", "was", "were",
+  "what", "when", "who", "with", "you",
+]);
+
+export type ScrapedArticleImage = ArticleContentImage;
+
+function storyWords(text: string): Set<string> {
+  const words = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return new Set(words.filter((word) => !COMMON_STORY_WORDS.has(word)));
+}
+
+function isImageRelevantToStory(
+  imageText: string,
+  storyContext: string,
+): boolean {
+  const imageWords = storyWords(imageText);
+  const contextWords = storyWords(storyContext);
+  if (imageWords.size === 0 || contextWords.size === 0) return false;
+
+  const overlap = [...imageWords].filter((word) => contextWords.has(word));
+  return overlap.length >= Math.min(imageWords.size, 2);
+}
+
+function isSmallAvatar(
+  widthAttribute: string | undefined,
+  heightAttribute: string | undefined,
+  imageUrl: string,
+): boolean {
+  const urlDimensions = imageUrl.match(/(?:^|\/)w_(\d+)%2ch_(\d+)/i);
+  const width = Number(widthAttribute || urlDimensions?.[1]);
+  const height = Number(heightAttribute || urlDimensions?.[2]);
+  return width > 0 && height > 0 && Math.max(width, height) <= 80;
+}
+
+const NON_STORY_PARAGRAPHS = [
+  /^watch\s+(?:the\s+)?video\s+(?:above|below)\b/i,
+  /^know\s+the\s+news\s+with\b/i,
+  /^(?:download|install)\s+(?:the\s+)?(?:7news\s+)?app\b/i,
+  /^add\s+.+\s+as\s+your\s+(?:preferred|favorite)\s+(?:news\s+)?source\b/i,
+];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function cleanHtml($: cheerio.CheerioAPI, el: cheerio.Cheerio<any>): string | null {
@@ -62,6 +115,13 @@ function cleanHtml($: cheerio.CheerioAPI, el: cheerio.Cheerio<any>): string | nu
   for (const sel of REMOVE_SELECTORS) {
     clone.find(sel).remove();
   }
+  clone.find("p").each((_, paragraph) => {
+    const node = $(paragraph);
+    const text = node.text().replace(/\s+/g, " ").trim();
+    if (NON_STORY_PARAGRAPHS.some((pattern) => pattern.test(text))) {
+      node.remove();
+    }
+  });
   const html = clone.html();
   if (!html) return null;
 
@@ -107,6 +167,56 @@ function findBestContentBlock($: cheerio.CheerioAPI): string | null {
   }
 
   return null;
+}
+
+export function extractArticleImages(
+  content: string | null,
+  baseUrl: string,
+  storyContext = "",
+): ScrapedArticleImage[] {
+  if (!content) return [];
+  const $ = cheerio.load(content);
+  const images: ScrapedArticleImage[] = [];
+  const seen = new Set<string>();
+
+  $("img").each((_, element) => {
+    if (images.length >= MAX_ARTICLE_IMAGES) return false;
+    const image = $(element);
+    const srcSetCandidate = image.attr("srcset")?.split(",")[0]?.trim().split(/\s+/)[0];
+    const candidate = [
+      image.attr("src"),
+      image.attr("data-src"),
+      image.attr("data-lazy-src"),
+      image.attr("data-original"),
+      srcSetCandidate,
+    ].find(Boolean);
+    const url = normalizeRssImageUrl(candidate, baseUrl);
+    if (!url || seen.has(url)) return;
+
+    const figure = image.closest("figure");
+    const caption = figure.find("figcaption").first().text().trim()
+      || image.parent().find("[class*='Caption']").first().text().trim();
+    const alt = (image.attr("alt") || "").trim();
+    const anchor = image.closest("a");
+    const isVideoThumbnail = VIDEO_DURATION.test(caption);
+    const imageText = [alt, image.attr("title"), anchor.attr("title"), anchor.attr("aria-label")]
+      .filter(Boolean)
+      .join(" ");
+    const imageWords = storyWords(imageText);
+    if (
+      isSmallAvatar(image.attr("width"), image.attr("height"), url)
+      || (isVideoThumbnail && !isImageRelevantToStory(imageText, storyContext))
+      || (imageWords.size >= 5 && !isImageRelevantToStory(imageText, storyContext))
+    ) return;
+    seen.add(url);
+    images.push({
+      url,
+      alt: alt.slice(0, 300),
+      caption: (isVideoThumbnail ? "" : caption).replace(/\s+/g, " ").slice(0, 300),
+    });
+  });
+
+  return images;
 }
 
 export interface ScrapedArticle {

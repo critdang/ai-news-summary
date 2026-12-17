@@ -30,7 +30,7 @@ The root is the Next.js application root. The main UI routes include `/`,
 - **Authentication/setup:** `/api/auth/*`, `/api/auth/register`, `/api/setup`
 - **Reader data:** `/api/articles/*`, `/api/sources/*`, `/api/categories/*`,
   `/api/preferences`, `/api/runs`, `/api/health`
-- **On-demand work:** `/api/briefing`, `/api/ingestion/refresh`,
+- **On-demand work:** `/api/briefing`, `/api/chat`, `/api/ingestion/refresh`,
   `/api/provider-credentials`
 - **Projects/connectors:** `/api/connectors/*`, `/api/projects`
 - **GitHub Trending RSS:** `/api/projects/trending/*`
@@ -55,12 +55,22 @@ The root is the Next.js application root. The main UI routes include `/`,
   for existing articles without replacing user notes, bookmarks, or saved AI
   summaries. It records run/feed-health results. Individual feed failures do
   not stop other feeds. This path does not call AI.
+- **Australian News sources:** Ingestion ensures each user has SBS News, the
+  Sydney Morning Herald, The Age, and 7NEWS under one category; Settings can
+  add or organize the bundle immediately. Source setup recognizes canonical
+  feed URL variants, and ingestion deduplicates syndicated story URLs.
 - **Article content:** `/api/articles/[id]/content` authenticates and scopes
-  lookups to the current user, then uses the SSRF-safe scraper for on-demand
-  publisher content. For GitHub repository articles it also returns a bounded
-  README overview split into purpose, capabilities, and operation, excluding
-  setup sections; the reader uses the RSS description as a visible fallback
-  when a README overview is unavailable.
+  lookups to the current user, then uses the SSRF-safe scraper for publisher
+  content and a bounded list of URL-validated images from the cleaned article
+  body. The reader automatically loads content for missing or short RSS
+  previews, but does not display raw publisher HTML; fetched text is not
+  persisted. An explicit AI action can generate a bounded, non-verbatim
+  detailed overview, save it with its validated relevant publisher-image
+  metadata, and return the saved result on later requests. For GitHub repository
+  articles the endpoint also returns a bounded README overview split into
+  purpose, capabilities, and operation, excluding setup sections; the reader
+  uses the RSS description as a visible fallback when a README overview is
+  unavailable.
 - **GitHub Blog:** Scheduled ingestion ensures one canonical per-user source
   exists; section RSS aliases normalize to that same feed. The reader filters
   its articles into topic views using permalink paths, so articles stay stored
@@ -70,8 +80,21 @@ The root is the Next.js application root. The main UI routes include `/`,
   unless `--apply` is passed. Eligibility preserves bookmarks and notes.
 - **AI:** `src/lib/aiProvider.ts` provides Gemini, Groq, and mock modes with
   validated summary output, timeouts, bounded retries, and provider fallback.
-  Article summaries are saved by `/api/articles/[id]/summarize`; the briefing
-  API performs bounded on-demand work. Credentials are not returned to the UI.
+  Article summaries are generated on request using bounded full publisher text
+  when the reader has it; source text is not persisted, and saved summaries can
+  be explicitly regenerated. A separate detailed-story mode uses up to 30,000
+  characters and saves a paraphrased overview plus URL-validated relevant image
+  metadata in nullable article fields without changing the existing summary.
+  Later requests return this cached result unless regeneration is explicit.
+  The briefing API performs bounded on-demand work.
+  `/api/chat` accepts a bounded
+  conversation, retrieves up to 20 relevant user-owned articles from the last
+  seven days (or 24 hours for questions about daily news). When a story is
+  selected, chat context and answers are scoped to that story. Chat transcripts
+  are held in page memory only and are not persisted. Providers return a
+  validated Markdown answer with three follow-up questions; Markdown is
+  sanitized before display, and suggestions submit through the same chat flow.
+  Credentials are not returned to the UI.
 - **Connectors/Projects:** `src/lib/connectors/registry.ts` registers the
   GitHub public repository connector. Connector config and sync APIs validate
   user ownership. `/api/projects/trending` reads a fixed upstream RSS service
@@ -122,12 +145,18 @@ externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
 6. **Cleanup:** Vercel Cron invokes `/api/cron/cleanup` at 08:30 UTC. It
    removes eligible expired rows according to per-user retention preferences,
    excluding bookmarked articles and articles with notes.
+7. **AI chat:** `/chat` sends a bounded conversation to `/api/chat`. General
+   chat gets recent feed context scoped to the session user; story chat uses
+   only its selected, user-owned article. Both call the configured
+   Gemini/Groq/mock provider.
 
 ## Important safeguards
 
 - RSS fetching uses URL validation and `safeFetchText`, which resolves public
   DNS addresses, pins the connection, revalidates redirects, applies timeouts,
   and caps response size.
+- Chat prompts treat feed titles and article text as untrusted data and limit
+  conversation length and retrieved context.
 - The scheduled routes are protected by `CRON_SECRET`; user data APIs use
   session authentication and per-user query constraints.
 - Provider keys saved in preferences are encrypted server-side. Keep

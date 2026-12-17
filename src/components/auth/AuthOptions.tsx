@@ -1,9 +1,13 @@
+"use client";
+
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { useLanguage } from "@/components/LanguageProvider";
 
 export function AuthOptions({ active }: { active: "sign-in" | "sign-up" }) {
+  const { t } = useLanguage();
   return (
-    <nav aria-label="Account options" className="mb-5 grid grid-cols-2 rounded-xl border border-border bg-muted/50 p-1">
+    <nav aria-label={t("Account options")} className="mb-5 grid grid-cols-2 rounded-xl border border-border bg-muted/50 p-1">
       <Link
         href="/login"
         aria-current={active === "sign-in" ? "page" : undefined}
@@ -12,7 +16,7 @@ export function AuthOptions({ active }: { active: "sign-in" | "sign-up" }) {
           active === "sign-in" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
         )}
       >
-        Sign in
+        {t("Sign in")}
       </Link>
       <Link
         href="/register"
@@ -22,7 +26,7 @@ export function AuthOptions({ active }: { active: "sign-in" | "sign-up" }) {
           active === "sign-up" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
         )}
       >
-        Sign up
+        {t("Sign up")}
       </Link>
     </nav>
   );

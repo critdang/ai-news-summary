@@ -28,6 +28,7 @@ import { mapWithConcurrency } from "../src/lib/batchProcessing.ts";
 import { isScheduledIngestionDue } from "../src/lib/ingestionSchedule.ts";
 import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "../src/lib/githubRssEnrichment.ts";
 import { GITHUB_BLOG_FEED, isGitHubBlogFeedUrl } from "../src/lib/githubBlogFeeds.ts";
+import { AUSTRALIAN_NEWS_CATEGORY, AUSTRALIAN_NEWS_FEEDS } from "../src/lib/australianNewsFeeds.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
@@ -139,6 +140,53 @@ export async function ensureGitHubBlogSource(userId: string): Promise<void> {
     update: {},
     create: { sourceId: source.id, consecutiveFailures: 0 },
   });
+}
+
+export async function ensureAustralianNewsSources(userId: string): Promise<void> {
+  const slug = categorySlug(AUSTRALIAN_NEWS_CATEGORY);
+  const category = await prisma.category.upsert({
+    where: { userId_slug: { userId, slug } },
+    update: {},
+    create: {
+      name: AUSTRALIAN_NEWS_CATEGORY,
+      slug,
+      sortOrder: DEFAULT_CATEGORIES.length + 1,
+      userId,
+    },
+  });
+  const existingSources = await prisma.source.findMany({
+    where: { userId },
+    select: { id: true, url: true, categoryId: true },
+  });
+  const sourcesByUrl = new Map(
+    existingSources.map((source) => [canonicalizeUrl(source.url), source]),
+  );
+
+  for (const feed of AUSTRALIAN_NEWS_FEEDS) {
+    const canonicalUrl = canonicalizeUrl(feed.url);
+    const existing = sourcesByUrl.get(canonicalUrl);
+    const source = existing
+      ? existing.categoryId === category.id
+        ? existing
+        : await prisma.source.update({
+          where: { id: existing.id },
+          data: { categoryId: category.id },
+        })
+      : await prisma.source.create({
+        data: {
+          title: feed.title,
+          url: feed.url,
+          categoryId: category.id,
+          userId,
+        },
+      });
+
+    await prisma.feedHealth.upsert({
+      where: { sourceId: source.id },
+      update: {},
+      create: { sourceId: source.id, consecutiveFailures: 0 },
+    });
+  }
 }
 
 export async function markStaleIngestionRuns(now = new Date(), userId?: string): Promise<number> {
@@ -324,6 +372,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
     }
     await ensureGitHubBlogSource(userId);
   }
+  await ensureAustralianNewsSources(userId);
   const savedArticleLimit = preferences?.maxArticlesPerSource;
   const totalArticleBudget =
     typeof savedArticleLimit === "number" && savedArticleLimit > 0

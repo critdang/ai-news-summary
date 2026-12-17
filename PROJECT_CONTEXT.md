@@ -14,13 +14,27 @@ for provenance.
   categories, preferences, and ingestion history.
 - RSS/Atom source management, a three-panel article reader, search/filtering,
   bookmarks/notes, keyboard navigation, feed health, and run diagnostics.
+- Ingestion adds SBS News, the Sydney Morning Herald, The Age, and 7NEWS under
+  an Australian News category; Settings can add or organize the bundle sooner.
+  Matching article URLs across these feeds are deduplicated by ingestion.
 - RSS ingestion stores article metadata, publisher excerpts, and an optional
-  featured-image URL; the reader presents image-led cards and a formatted
-  publisher preview. Article AI summaries are generated on request. Daily
+  featured-image URL; the reader presents image-led cards and automatically
+  fetches readable publisher text when an article has a missing or short RSS preview.
+  Raw publisher HTML is not shown in the reader, and fetched text is not
+  persisted. The concise AI explanation and the separate, longer, non-verbatim
+  story overview are generated on request and saved to the article; the detailed
+  overview is stored with its validated relevant publisher images when
+  available. Either result can be explicitly regenerated, and the detailed
+  overview does not replace the concise explanation. Daily
   Briefing is generated on request for all saved-feed articles matching the
   selected time/category range (or a submitted article URL), and is not archived.
-- Settings for summary language, AI provider/model and credentials, retention,
+- Settings for a separate system language (English by default) for the UI and AI
+  chat, summary language, AI provider/model and credentials, retention,
   ingestion frequency/budget, and GitHub RSS enrichment.
+- AI chat answers questions about recent saved-feed news and can include a
+  selected article as context. It uses the configured Gemini/Groq provider,
+  renders Markdown tables, and offers clickable follow-up questions; conversation
+  transcripts are not persisted.
 - Discover → Projects searches public GitHub repositories and stores project
   metadata and daily star/fork snapshots, and can display live daily, weekly,
   or monthly GitHub Trending RSS entries separately from news articles. Each

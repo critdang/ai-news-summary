@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
+import { useLanguage } from "@/components/LanguageProvider";
 import { rssPlainText } from "@/lib/rss/displayContent";
 import { toast } from "sonner";
 
@@ -95,6 +96,7 @@ function TrendingRepositoryDialog({
   generatedAt: string | null;
   onClose: () => void;
 }) {
+  const { language: systemLanguage, t } = useLanguage();
   const [details, setDetails] = useState<TrendingRepositoryDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(true);
   const [contentError, setContentError] = useState("");
@@ -172,15 +174,15 @@ function TrendingRepositoryDialog({
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto p-3 sm:w-[90vw] sm:max-w-4xl sm:p-5">
         <DialogHeader className="pr-8">
-          <DialogDescription>GitHub Trending RSS · {period} · Rank #{repository.rank}</DialogDescription>
+          <DialogDescription>{t("GitHub Trending RSS")} · {t(period)} · {t("Rank")} #{repository.rank}</DialogDescription>
           <DialogTitle className="break-all text-xl">{repository.fullName}</DialogTitle>
         </DialogHeader>
         <article className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 px-2.5 py-1 text-emerald-600"><Github size={14} />GitHub</span>
-            <span className="inline-flex items-center gap-1"><Clock size={14} />Feed generated {feedGeneratedAt ? new Date(feedGeneratedAt).toLocaleString() : "date unavailable"}</span>
-            {details && <span>{details.publishedAt ? `RSS entry published ${new Date(details.publishedAt).toLocaleDateString()}` : "RSS publication date unavailable"}</span>}
-            {metadata?.updatedAt && <span className="inline-flex items-center gap-1"><RefreshCw size={13} />Updated {new Date(metadata.updatedAt).toLocaleDateString()}</span>}
+            <span className="inline-flex items-center gap-1"><Clock size={14} />{t("Feed generated")} {feedGeneratedAt ? new Date(feedGeneratedAt).toLocaleString(systemLanguage === "vi" ? "vi-VN" : "en-US") : t("date unavailable")}</span>
+            {details && <span>{details.publishedAt ? `${t("RSS entry published")} ${new Date(details.publishedAt).toLocaleDateString(systemLanguage === "vi" ? "vi-VN" : "en-US")}` : t("RSS publication date unavailable")}</span>}
+            {metadata?.updatedAt && <span className="inline-flex items-center gap-1"><RefreshCw size={13} />{t("Updated")} {new Date(metadata.updatedAt).toLocaleDateString(systemLanguage === "vi" ? "vi-VN" : "en-US")}</span>}
           </div>
           {previewImage && (
             <div className="flex w-full justify-center">
@@ -209,14 +211,14 @@ function TrendingRepositoryDialog({
                 <div className="rounded-xl border border-border bg-background/80 p-3 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="rounded-lg bg-amber-500/10 p-2 text-amber-600"><Star size={17} /></span>
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Community</span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("Community")}</span>
                   </div>
                   <p className="mt-3 flex items-baseline gap-1.5"><strong className="text-2xl font-extrabold tracking-tight text-foreground">{formatCount(metadata.stars)}</strong><span className="text-xs text-muted-foreground">stars</span></p>
                 </div>
                 <div className="rounded-xl border border-border bg-background/80 p-3 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="rounded-lg bg-primary/10 p-2 text-primary"><GitFork size={17} /></span>
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Activity</span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("Activity")}</span>
                   </div>
                   <p className="mt-3 flex items-baseline gap-1.5"><strong className="text-2xl font-extrabold tracking-tight text-foreground">{formatCount(metadata.forks)}</strong><span className="text-xs text-muted-foreground">forks</span></p>
                 </div>
@@ -227,39 +229,39 @@ function TrendingRepositoryDialog({
                 {metadata.ownerLogin && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 py-1.5 text-xs font-medium"><Github size={13} className="text-primary" />{metadata.ownerLogin}</span>}
               </div>
               {metadata.topics.length > 0 && <div className="flex flex-wrap gap-1.5">{metadata.topics.map((topic) => <span key={topic} className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">{topic}</span>)}</div>}
-              {metadata.homepage && <a href={metadata.homepage} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg bg-primary/10 px-3 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/15"><ExternalLink size={14} />Visit project website</a>}
+              {metadata.homepage && <a href={metadata.homepage} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg bg-primary/10 px-3 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/15"><ExternalLink size={14} />{t("Visit project website")}</a>}
             </section>
           )}
           <Button onClick={() => void generateSummary()} disabled={loadingSummary || loadingDetails || Boolean(summary)} className="w-full">
             {loadingSummary ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Sparkles size={16} className="mr-2" />}
-            {summary ? "AI summary ready" : loadingSummary ? "Generating summary…" : "Generate AI summary"}
+            {summary ? t("AI summary ready") : loadingSummary ? t("Generating summary…") : t("Generate AI summary")}
           </Button>
           {summaryError && <p role="alert" className="text-sm text-destructive">{summaryError}</p>}
           {summary && (
             <section className="rounded-2xl border border-primary/30 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-4 sm:p-5">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />AI Summary</h2>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-primary"><Sparkles size={14} />{t("AI Summary")}</h2>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{summary.summary}</p>
               <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-muted-foreground">
-                Relevance {summary.relevanceScore}/10 · {summary.relevanceExplanation}
+                {t("Relevance")} {summary.relevanceScore}/10 · {summary.relevanceExplanation}
               </p>
               {summary.tags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{summary.tags.map((tag) => <span key={tag} className="rounded-full bg-primary/10 px-2 py-1 text-xs text-primary">{tag}</span>)}</div>}
             </section>
           )}
           {compactDescription && (
             <section className="rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/5 via-background to-muted/30 p-4 sm:p-5">
-              <h2 className="flex items-center gap-2 text-sm font-semibold"><Rss size={15} className="text-primary" />Project description</h2>
+              <h2 className="flex items-center gap-2 text-sm font-semibold"><Rss size={15} className="text-primary" />{t("Project description")}</h2>
               <p className="mt-2 break-words text-sm leading-6 text-foreground/85">{compactDescription}</p>
             </section>
           )}
           <section className="overflow-hidden rounded-2xl border border-border bg-card">
             <div className="flex flex-col gap-3 border-b border-border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold"><BookOpen size={15} className="text-primary" />README overview</h2>
-                <p className="mt-1 text-xs text-muted-foreground">A concise introduction extracted from the project README.</p>
+                <h2 className="flex items-center gap-2 text-sm font-semibold"><BookOpen size={15} className="text-primary" />{t("README overview")}</h2>
+                <p className="mt-1 text-xs text-muted-foreground">{t("A concise introduction extracted from the project README.")}</p>
               </div>
               <Button size="sm" variant="outline" onClick={() => { setLoadingDetails(true); setContentError(""); void loadRepositoryDetails(); }} disabled={loadingDetails} className="shrink-0">
                 {loadingDetails ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <RefreshCw size={14} className="mr-1.5" />}
-                {loadingDetails ? "Loading details…" : "Refresh details"}
+                {loadingDetails ? t("Loading details…") : t("Refresh details")}
               </Button>
             </div>
             <div className="space-y-3 p-4 sm:p-5">
@@ -270,25 +272,25 @@ function TrendingRepositoryDialog({
                   <p className="max-w-4xl break-words text-sm leading-7 text-foreground/85">{overviewPreview}</p>
                   {overview.length > 850 && (
                     <Button type="button" size="sm" variant="ghost" onClick={() => setOverviewExpanded((expanded) => !expanded)}>
-                      {overviewExpanded ? "Show less" : "Read more"}
+                      {overviewExpanded ? t("Show less") : t("Read more")}
                     </Button>
                   )}
                 </>
               ) : !loadingDetails ? (
-                <p className="text-sm text-muted-foreground">No README overview is available in this trending feed.</p>
+                <p className="text-sm text-muted-foreground">{t("No README overview is available in this trending feed.")}</p>
               ) : null}
               {!metadata && !loadingDetails && (
                 <p role="status" className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
-                  GitHub did not return repository statistics; this may be temporary or rate-limited. The README preview is still available.
+                  {t("GitHub did not return repository statistics; this may be temporary or rate-limited. The README preview is still available.")}
                 </p>
               )}
-              <p className="text-xs text-muted-foreground">Setup instructions and code examples are omitted.</p>
+              <p className="text-xs text-muted-foreground">{t("Setup instructions and code examples are omitted.")}</p>
             </div>
           </section>
           <a href={repository.canonicalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-primary hover:bg-muted">
-            <ExternalLink size={14} />Read full README on GitHub
+            <ExternalLink size={14} />{t("Read full README on GitHub")}
           </a>
-          <p className="flex items-center gap-1 text-xs text-muted-foreground"><BookOpen size={13} />The AI summary uses this overview and is generated on demand; it is not saved.</p>
+          <p className="flex items-center gap-1 text-xs text-muted-foreground"><BookOpen size={13} />{t("The AI summary uses this overview and is generated on demand; it is not saved.")}</p>
         </article>
       </DialogContent>
     </Dialog>
@@ -296,6 +298,7 @@ function TrendingRepositoryDialog({
 }
 
 export default function ProjectsPage() {
+  const { language: systemLanguage, t } = useLanguage();
   const [view, setView] = useState<"search" | "trending">("search");
   const [connectors, setConnectors] = useState<ConnectorConfig[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -450,57 +453,57 @@ export default function ProjectsPage() {
     <main className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-background/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-3">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3"><Link href="/" className="rounded-lg p-2 text-muted-foreground hover:bg-muted" aria-label="Back to FastNews"><ArrowLeft size={18} /></Link><div className="min-w-0"><Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: "Discover", href: "/discover/connectors" }, { label: "Projects" }]} loading={loading} /></div></div>
-          <nav className="flex flex-wrap items-center gap-1 sm:gap-2"><Link href="/discover/connectors" className="rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm text-muted-foreground hover:bg-muted">Connectors</Link><Link href="/" className="rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm text-muted-foreground hover:bg-muted">News Feed</Link><Link href="/settings" className="rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm text-muted-foreground hover:bg-muted">Settings</Link></nav>
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3"><Link href="/" className="rounded-lg p-2 text-muted-foreground hover:bg-muted" aria-label={t("Back to FastNews")}><ArrowLeft size={18} /></Link><div className="min-w-0"><Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: "Discover", href: "/discover/connectors" }, { label: "Projects" }]} loading={loading} /></div></div>
+          <nav className="flex flex-wrap items-center gap-1 sm:gap-2"><Link href="/discover/connectors" className="rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm text-muted-foreground hover:bg-muted">{t("Connectors")}</Link><Link href="/" className="rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm text-muted-foreground hover:bg-muted">{t("News Feed")}</Link><Link href="/settings" className="rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm text-muted-foreground hover:bg-muted">{t("Settings")}</Link></nav>
         </div>
       </header>
       <div className="mx-auto grid max-w-7xl gap-6 px-3 py-5 sm:gap-8 sm:px-5 sm:py-8 lg:grid-cols-[300px_1fr]">
         <aside className="space-y-5">
-          <div><p className="text-xs font-semibold uppercase tracking-wider text-primary">Discover</p><h1 className="mt-1 text-2xl font-bold">Projects</h1><p className="mt-2 text-sm text-muted-foreground">Search public repositories or browse GitHub Trending RSS.</p></div>
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-primary">{t("Discover")}</p><h1 className="mt-1 text-2xl font-bold">{t("Projects")}</h1><p className="mt-2 text-sm text-muted-foreground">{t("Search public repositories or browse GitHub Trending RSS.")}</p></div>
           <section id="add-connector" className="rounded-2xl border border-border bg-card p-4">
-            <h2 className="flex items-center gap-2 font-semibold"><Github size={17} />Add GitHub search</h2>
-            <p className="mt-1 text-xs text-muted-foreground">Searches public repositories only. Up to 50 results are saved per sync.</p>
+            <h2 className="flex items-center gap-2 font-semibold"><Github size={17} />{t("Add GitHub search")}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">{t("Searches public repositories only. Up to 50 results are saved per sync.")}</p>
             <form ref={formRef} className="mt-4 space-y-3" onSubmit={(event) => void saveConnector(event)}>
-              <label className="block text-xs font-medium">Search name<Input className="mt-1" value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
-              <label className="block text-xs font-medium">GitHub query<Input className="mt-1" placeholder="e.g. stars:>1000" value={config.query} onChange={(event) => setConfig((current) => ({ ...current, query: event.target.value }))} maxLength={180} /></label>
-              <div className="grid grid-cols-2 gap-2"><label className="block text-xs font-medium">Topic<Input className="mt-1" placeholder="machine-learning" value={config.topic} onChange={(event) => setConfig((current) => ({ ...current, topic: event.target.value }))} maxLength={50} /></label><label className="block text-xs font-medium">Language<Input className="mt-1" placeholder="Python" value={config.language} onChange={(event) => setConfig((current) => ({ ...current, language: event.target.value }))} maxLength={40} /></label></div>
-              <div className="grid grid-cols-2 gap-2"><label className="block text-xs font-medium">Rank by<select value={config.sort} onChange={(event) => setConfig((current) => ({ ...current, sort: event.target.value as typeof current.sort }))} className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm"><option value="stars">Stars</option><option value="forks">Forks</option><option value="updated">Recently updated</option></select></label><label className="block text-xs font-medium">Result count<select value={config.resultLimit} onChange={(event) => setConfig((current) => ({ ...current, resultLimit: Number(event.target.value) }))} className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm">{[10, 20, 30, 50].map((count) => <option key={count} value={count}>{count}</option>)}</select></label></div>
-              <Button type="submit" disabled={saving} className="w-full">{saving ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Plus size={15} className="mr-2" />}{editingId ? "Update search" : "Save search"}</Button>
-              {editingId && <Button type="button" variant="ghost" className="w-full" onClick={() => { setEditingId(null); setName("GitHub discovery"); setConfig(EMPTY_CONFIG); }}>Cancel editing</Button>}
+              <label className="block text-xs font-medium">{t("Search name")}<Input className="mt-1" value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
+              <label className="block text-xs font-medium">{t("GitHub query")}<Input className="mt-1" placeholder={t("e.g. stars:>1000")} value={config.query} onChange={(event) => setConfig((current) => ({ ...current, query: event.target.value }))} maxLength={180} /></label>
+              <div className="grid grid-cols-2 gap-2"><label className="block text-xs font-medium">{t("Topic")}<Input className="mt-1" placeholder="machine-learning" value={config.topic} onChange={(event) => setConfig((current) => ({ ...current, topic: event.target.value }))} maxLength={50} /></label><label className="block text-xs font-medium">{t("Language")}<Input className="mt-1" placeholder="Python" value={config.language} onChange={(event) => setConfig((current) => ({ ...current, language: event.target.value }))} maxLength={40} /></label></div>
+              <div className="grid grid-cols-2 gap-2"><label className="block text-xs font-medium">{t("Rank by")}<select value={config.sort} onChange={(event) => setConfig((current) => ({ ...current, sort: event.target.value as typeof current.sort }))} className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm"><option value="stars">{t("Stars")}</option><option value="forks">{t("Forks")}</option><option value="updated">{t("Recently updated")}</option></select></label><label className="block text-xs font-medium">{t("Result count")}<select value={config.resultLimit} onChange={(event) => setConfig((current) => ({ ...current, resultLimit: Number(event.target.value) }))} className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm">{[10, 20, 30, 50].map((count) => <option key={count} value={count}>{count}</option>)}</select></label></div>
+              <Button type="submit" disabled={saving} className="w-full">{saving ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Plus size={15} className="mr-2" />}{editingId ? t("Update search") : t("Save search")}</Button>
+              {editingId && <Button type="button" variant="ghost" className="w-full" onClick={() => { setEditingId(null); setName("GitHub discovery"); setConfig(EMPTY_CONFIG); }}>{t("Cancel editing")}</Button>}
             </form>
           </section>
           <section className="space-y-2">
-            <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Saved searches</h2><Button variant="ghost" size="icon" aria-label="Refresh projects" onClick={() => void refresh()}><RefreshCw size={15} /></Button></div>
-            {connectors.length === 0 ? <p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted-foreground">Save a search above to get started.</p> : connectors.map((connector) => <div key={connector.id} className="rounded-xl border border-border bg-card p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-medium">{connector.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{connector.config.query || "All public repos"}{connector.config.topic && ` · topic:${connector.config.topic}`}{connector.config.language && ` · ${connector.config.language}`}</p></div><div className="flex"><button onClick={() => editConnector(connector)} aria-label={`Edit ${connector.name}`} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Settings size={14} /></button><button onClick={() => void deleteConnector(connector)} aria-label={`Remove ${connector.name}`} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 size={14} /></button></div></div><div className="mt-3 flex items-center justify-between gap-2"><button onClick={() => void toggleConnector(connector)} className={`text-xs ${connector.enabled ? "text-emerald-600" : "text-muted-foreground"}`}>{connector.enabled ? "Enabled" : "Disabled"}</button><Button size="sm" variant="outline" disabled={!connector.enabled || syncing === connector.id} onClick={() => void syncConnector(connector.id)}>{syncing === connector.id ? <Loader2 size={13} className="mr-1 animate-spin" /> : <RefreshCw size={13} className="mr-1" />}Sync</Button></div><p className="mt-2 text-[11px] text-muted-foreground">{connector.lastRun ? `${connector.lastRun.status} · ${new Date(connector.lastRun.startedAt).toLocaleString()}` : "Not synced yet"}</p>{connector.lastRun?.status === "failed" && <p className="mt-1 text-xs text-destructive">{connector.lastRun.errorMessage}</p>}</div>)}
+            <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">{t("Saved searches")}</h2><Button variant="ghost" size="icon" aria-label={t("Refresh projects")} onClick={() => void refresh()}><RefreshCw size={15} /></Button></div>
+            {connectors.length === 0 ? <p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted-foreground">{t("Save a search above to get started.")}</p> : connectors.map((connector) => <div key={connector.id} className="rounded-xl border border-border bg-card p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-medium">{connector.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{connector.config.query || t("All public repos")}{connector.config.topic && ` · ${t("topic")}:${connector.config.topic}`}{connector.config.language && ` · ${connector.config.language}`}</p></div><div className="flex"><button onClick={() => editConnector(connector)} aria-label={`${t("Edit")} ${connector.name}`} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Settings size={14} /></button><button onClick={() => void deleteConnector(connector)} aria-label={`${t("Remove")} ${connector.name}`} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 size={14} /></button></div></div><div className="mt-3 flex items-center justify-between gap-2"><button onClick={() => void toggleConnector(connector)} className={`text-xs ${connector.enabled ? "text-emerald-600" : "text-muted-foreground"}`}>{connector.enabled ? t("Enabled") : t("Disabled")}</button><Button size="sm" variant="outline" disabled={!connector.enabled || syncing === connector.id} onClick={() => void syncConnector(connector.id)}>{syncing === connector.id ? <Loader2 size={13} className="mr-1 animate-spin" /> : <RefreshCw size={13} className="mr-1" />}{t("Sync")}</Button></div><p className="mt-2 text-[11px] text-muted-foreground">{connector.lastRun ? `${t(connector.lastRun.status)} · ${new Date(connector.lastRun.startedAt).toLocaleString(systemLanguage === "vi" ? "vi-VN" : "en-US")}` : t("Not synced yet")}</p>{connector.lastRun?.status === "failed" && <p className="mt-1 text-xs text-destructive">{t(connector.lastRun.errorMessage ?? "")}</p>}</div>)}
           </section>
         </aside>
         <section className="min-w-0">
-          <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="GitHub discovery mode">
-            <button type="button" role="tab" aria-selected={view === "search"} onClick={() => setView("search")} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "search" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Github size={15} />Repository search</button>
-            <button type="button" role="tab" aria-selected={view === "trending"} onClick={() => { setView("trending"); void loadTrending(); }} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "trending" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Rss size={15} />Trending RSS</button>
+          <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t("GitHub discovery mode")}>
+            <button type="button" role="tab" aria-selected={view === "search"} onClick={() => setView("search")} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "search" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Github size={15} />{t("Repository search")}</button>
+            <button type="button" role="tab" aria-selected={view === "trending"} onClick={() => { setView("trending"); void loadTrending(); }} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "trending" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Rss size={15} />{t("Trending RSS")}</button>
           </div>
           {view === "search" ? (
             <>
-              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between"><div><h2 className="text-xl font-bold">Repository discovery</h2><p className="mt-1 text-sm text-muted-foreground">GitHub Search results are ranked by the selected criterion, not a trending feed.</p></div><div className="text-xs text-muted-foreground">{projects.length} saved projects</div></div>
-              <div className="grid gap-2 py-4 sm:grid-cols-[1fr_180px_180px]"><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label="Search saved projects" placeholder="Search repositories" value={search} onChange={(event) => setSearch(event.target.value)} /></div><select aria-label="Filter by language" value={language} onChange={(event) => setLanguage(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="">All languages</option>{languages.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Sort projects" value={sort} onChange={(event) => setSort(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name A–Z</option></select></div>
-              {message && <p className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700" role="status">{message}</p>}{error && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
-              {loading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : projects.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Github className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">No projects saved yet</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">Add a GitHub search and sync it to discover repositories. Search the saved projects here after the first sync.</p></div> : <div className="grid gap-3 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="flex min-h-40 flex-col rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-md"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><a href={project.canonicalUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 font-semibold text-primary hover:underline"><span className="truncate">{project.fullName}</span><ExternalLink size={13} className="shrink-0" /></a><p className="mt-2 line-clamp-2 min-h-10 text-sm text-muted-foreground">{project.description || "No description provided."}</p></div></div><div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1"><Star size={13} className="text-amber-500" />{formatCount(project.stars)}</span><span className="inline-flex items-center gap-1"><ArrowDownWideNarrow size={13} />{formatCount(project.forks)} forks</span>{project.language && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" />{project.language}</span>}{project.upstreamUpdatedAt && <span>Updated {new Date(project.upstreamUpdatedAt).toLocaleDateString()}</span>}</div>{project.topics.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{project.topics.slice(0, 5).map((topic) => <span key={topic} className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] text-primary">{topic}</span>)}</div>}</article>)}</div>}
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between"><div><h2 className="text-xl font-bold">{t("Repository discovery")}</h2><p className="mt-1 text-sm text-muted-foreground">{t("GitHub Search results are ranked by the selected criterion, not a trending feed.")}</p></div><div className="text-xs text-muted-foreground">{projects.length} {t("saved projects")}</div></div>
+              <div className="grid gap-2 py-4 sm:grid-cols-[1fr_180px_180px]"><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label={t("Search saved projects")} placeholder={t("Search repositories")} value={search} onChange={(event) => setSearch(event.target.value)} /></div><select aria-label={t("Filter by language")} value={language} onChange={(event) => setLanguage(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="">{t("All languages")}</option>{languages.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label={t("Sort projects")} value={sort} onChange={(event) => setSort(event.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="stars">{t("Most stars")}</option><option value="updated">{t("Recently updated")}</option><option value="name">{t("Name A–Z")}</option></select></div>
+              {message && <p className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700" role="status">{t(message)}</p>}{error && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{t(error)}</p>}
+              {loading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : projects.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Github className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">{t("No projects saved yet")}</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{t("Add a GitHub search and sync it to discover repositories. Search the saved projects here after the first sync.")}</p></div> : <div className="grid gap-3 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="flex min-h-40 flex-col rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-md"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><a href={project.canonicalUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 font-semibold text-primary hover:underline"><span className="truncate">{project.fullName}</span><ExternalLink size={13} className="shrink-0" /></a><p className="mt-2 line-clamp-2 min-h-10 text-sm text-muted-foreground">{project.description || t("No description provided.")}</p></div></div><div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1"><Star size={13} className="text-amber-500" />{formatCount(project.stars)}</span><span className="inline-flex items-center gap-1"><ArrowDownWideNarrow size={13} />{formatCount(project.forks)} {t("forks")}</span>{project.language && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" />{project.language}</span>}{project.upstreamUpdatedAt && <span>{t("Updated")} {new Date(project.upstreamUpdatedAt).toLocaleDateString(systemLanguage === "vi" ? "vi-VN" : "en-US")}</span>}</div>{project.topics.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{project.topics.slice(0, 5).map((topic) => <span key={topic} className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] text-primary">{topic}</span>)}</div>}</article>)}</div>}
             </>
           ) : (
             <>
               <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
-                <div><h2 className="text-xl font-bold">GitHub Trending RSS</h2><p className="mt-1 text-sm text-muted-foreground">Browse trending repositories from the daily feeds generated by the linked open-source project.</p></div>
-                {trendingFeedUrl && <a href={trendingFeedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">Open RSS feed<ExternalLink size={13} /></a>}
+                <div><h2 className="text-xl font-bold">{t("GitHub Trending RSS")}</h2><p className="mt-1 text-sm text-muted-foreground">{t("Browse trending repositories from the daily feeds generated by the linked open-source project.")}</p></div>
+                {trendingFeedUrl && <a href={trendingFeedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">{t("Open RSS feed")}<ExternalLink size={13} /></a>}
               </div>
               <div className="grid gap-3 py-4 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="block text-xs font-medium">Trending period<select value={trendingPeriod} onChange={(event) => { const next = event.target.value as TrendingPeriod; setTrendingPeriod(next); void loadTrending(next, trendingLanguage, trendingSpokenLanguage); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
-                <label className="block text-xs font-medium">Repository language<select value={trendingLanguage} onChange={(event) => { const next = event.target.value; setTrendingLanguage(next); void loadTrending(trendingPeriod, next, trendingSpokenLanguage); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All Languages</option>{trendingLanguages.filter((item) => item.slug !== "all").map((item) => <option key={item.slug} value={item.slug}>{item.displayName}</option>)}</select></label>
-                <label className="block text-xs font-medium">README language<select value={trendingSpokenLanguage} onChange={(event) => { const next = event.target.value as "any" | "en"; setTrendingSpokenLanguage(next); void loadTrending(trendingPeriod, trendingLanguage, next); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="any">Any language</option><option value="en">English</option></select></label>
-                <Button type="button" variant="outline" disabled={trendingLoading} onClick={() => void loadTrending()} className="self-end">{trendingLoading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <RefreshCw size={15} className="mr-2" />}Refresh feed</Button>
+                <label className="block text-xs font-medium">{t("Trending period")}<select value={trendingPeriod} onChange={(event) => { const next = event.target.value as TrendingPeriod; setTrendingPeriod(next); void loadTrending(next, trendingLanguage, trendingSpokenLanguage); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="daily">{t("Daily")}</option><option value="weekly">{t("Weekly")}</option><option value="monthly">{t("Monthly")}</option></select></label>
+                <label className="block text-xs font-medium">{t("Repository language")}<select value={trendingLanguage} onChange={(event) => { const next = event.target.value; setTrendingLanguage(next); void loadTrending(trendingPeriod, next, trendingSpokenLanguage); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">{t("All languages")}</option>{trendingLanguages.filter((item) => item.slug !== "all").map((item) => <option key={item.slug} value={item.slug}>{item.displayName}</option>)}</select></label>
+                <label className="block text-xs font-medium">{t("README language")}<select value={trendingSpokenLanguage} onChange={(event) => { const next = event.target.value as "any" | "en"; setTrendingSpokenLanguage(next); void loadTrending(trendingPeriod, trendingLanguage, next); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="any">{t("Any language")}</option><option value="en">{t("English")}</option></select></label>
+                <Button type="button" variant="outline" disabled={trendingLoading} onClick={() => void loadTrending()} className="self-end">{trendingLoading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <RefreshCw size={15} className="mr-2" />}{t("Refresh feed")}</Button>
               </div>
-              {trendingGeneratedAt && <p className="mb-3 text-xs text-muted-foreground">Feed generated {new Date(trendingGeneratedAt).toLocaleString()} · source refreshes daily.</p>}
-              {trendingError && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{trendingError}</p>}
-              {trendingLoading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-32 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : trendingRepositories.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Rss className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">No trending repositories found</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">The selected RSS feed did not contain any valid GitHub repositories. Try another language or period.</p></div> : <div className="grid gap-3 md:grid-cols-2">{trendingRepositories.map((repository) => <article key={repository.id} className="rounded-2xl border border-border bg-card p-0 transition-shadow hover:shadow-md"><button type="button" onClick={() => setSelectedTrendingRepository(repository)} aria-label={`View details for ${repository.fullName}`} className="flex min-h-36 w-full flex-col p-4 text-left focus-visible:outline-2 focus-visible:outline-primary"><span className="relative mb-3 block aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted/40"><Image src={repository.imageUrl} alt={repository.imageAlt} fill unoptimized sizes="(max-width: 768px) 100vw, 50vw" className="object-contain object-center" onError={(event) => { if (event.currentTarget.src !== repository.ownerAvatarUrl) event.currentTarget.src = repository.ownerAvatarUrl; else event.currentTarget.style.visibility = "hidden"; }} /></span><span className="flex w-full items-start justify-between gap-3"><span className="min-w-0 font-semibold text-primary">{repository.fullName}</span><span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">#{repository.rank}</span></span><span className="mt-2 line-clamp-3 text-sm text-muted-foreground">{repository.description || "No description provided."}</span></button></article>)}</div>}
+              {trendingGeneratedAt && <p className="mb-3 text-xs text-muted-foreground">{t("Feed generated")} {new Date(trendingGeneratedAt).toLocaleString(systemLanguage === "vi" ? "vi-VN" : "en-US")} · {t("source refreshes daily")}.</p>}
+              {trendingError && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{t(trendingError)}</p>}
+              {trendingLoading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-32 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : trendingRepositories.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Rss className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">{t("No trending repositories found")}</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{t("The selected RSS feed did not contain any valid GitHub repositories. Try another language or period.")}</p></div> : <div className="grid gap-3 md:grid-cols-2">{trendingRepositories.map((repository) => <article key={repository.id} className="rounded-2xl border border-border bg-card p-0 transition-shadow hover:shadow-md"><button type="button" onClick={() => setSelectedTrendingRepository(repository)} aria-label={`${t("View details for")} ${repository.fullName}`} className="flex min-h-36 w-full flex-col p-4 text-left focus-visible:outline-2 focus-visible:outline-primary"><span className="relative mb-3 block aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted/40"><Image src={repository.imageUrl} alt={repository.imageAlt} fill unoptimized sizes="(max-width: 768px) 100vw, 50vw" className="object-contain object-center" onError={(event) => { if (event.currentTarget.src !== repository.ownerAvatarUrl) event.currentTarget.src = repository.ownerAvatarUrl; else event.currentTarget.style.visibility = "hidden"; }} /></span><span className="flex w-full items-start justify-between gap-3"><span className="min-w-0 font-semibold text-primary">{repository.fullName}</span><span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">#{repository.rank}</span></span><span className="mt-2 line-clamp-3 text-sm text-muted-foreground">{repository.description || t("No description provided.")}</span></button></article>)}</div>}
             </>
           )}
         </section>

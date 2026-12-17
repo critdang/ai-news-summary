@@ -5,8 +5,10 @@ import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Rss, Lock, User, Loader2, ArrowRight, AlertCircle } from "lucide-react";
 import { AuthOptions } from "@/components/auth/AuthOptions";
+import { useLanguage } from "@/components/LanguageProvider";
 
 export default function RegisterPage() {
+  const { t } = useLanguage();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -59,7 +61,7 @@ export default function RegisterPage() {
           </div>
           <h1 className="text-2xl font-bold">FastNews</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Start your smart RSS reading experience
+            {t("Start your smart RSS reading experience")}
           </p>
         </div>
         <AuthOptions active="sign-up" />
@@ -71,12 +73,12 @@ export default function RegisterPage() {
           {error && (
             <div className="flex items-center gap-2 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <AlertCircle size={16} />
-              {error}
+              {t(error)}
             </div>
           )}
           <div>
             <label className="mb-1.5 block text-sm font-medium">
-              Username
+              {t("Username")}
             </label>
             <div className="relative">
               <User
@@ -92,14 +94,14 @@ export default function RegisterPage() {
                 minLength={3}
                 maxLength={30}
                 pattern="[a-zA-Z0-9_]+"
-                title="Only letters, numbers, and underscores"
+                title={t("Only letters, numbers, and underscores")}
                 className="w-full rounded-xl border border-border bg-background py-2.5 pl-10 pr-4 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
             </div>
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium">
-              Password
+              {t("Password")}
             </label>
             <div className="relative">
               <Lock
@@ -110,7 +112,7 @@ export default function RegisterPage() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min 8 characters"
+                placeholder={t("Min 8 characters")}
                 required
                 minLength={8}
                 className="w-full rounded-xl border border-border bg-background py-2.5 pl-10 pr-4 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -126,7 +128,7 @@ export default function RegisterPage() {
               <Loader2 size={16} className="animate-spin" />
             ) : (
               <>
-                <span>Create Account</span>
+                <span>{t("Create Account")}</span>
                 <ArrowRight size={16} />
               </>
             )}

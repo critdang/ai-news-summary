@@ -57,6 +57,24 @@ project owner before introducing an incompatible design.
 - **Discuss before changing:** Reintroducing AI as a prerequisite to storing
   RSS articles or changing the persisted article lifecycle.
 
+### Cache detailed article overviews, not publisher text
+
+- **Choice:** Generate a longer, paraphrased article overview only after an
+  explicit reader action. Save the overview and its URL-validated relevant
+  image metadata separately from the concise AI explanation; do not persist
+  fetched publisher text. Return the saved result on later requests and only
+  regenerate it after an explicit reader action.
+- **Evidence:** Article content and summary routes, reader UI, and project
+  memory documentation.
+- **Why:** Avoid presenting confusing publisher-page markup as an article,
+  preserve the existing saved explanation, and avoid repeating AI usage while
+  still not storing publisher text.
+- **Alternatives considered:** Replacing or overwriting the existing saved
+  explanation, showing the raw publisher page, or re-generating the overview
+  every time it is opened.
+- **Discuss before changing:** Persisting fetched publisher text or replacing
+  the concise explanation with the detailed view.
+
 ### User isolation through authenticated API queries
 
 - **Choice:** NextAuth credentials/JWT sessions; server APIs enforce ownership
@@ -81,6 +99,20 @@ project owner before introducing an incompatible design.
   implemented and no evaluation is recorded.
 - **Discuss before changing:** Merging these data domains or introducing
   arbitrary user-defined connector code/endpoints.
+
+### Keep AI chat grounded in saved feeds without storing transcripts
+
+- **Choice:** General `/chat` answers from up to 20 relevant user-owned feed
+  articles within seven days (or 24 hours for daily-news questions). When
+  launched for a story, chat uses only that selected article.
+  Conversation state stays in the page and is not stored in PostgreSQL.
+- **Evidence:** `/api/chat`, `src/app/chat/`, and the Prisma schema.
+- **Why:** Reuse the configured AI providers and saved feed data without
+  introducing a new service, database migration, or transcript-retention
+  policy.
+- **Alternatives considered:** Persisted chat history is not implemented.
+- **Discuss before changing:** Persisting conversations or fetching arbitrary
+  external sources as part of chat.
 
 ### Preserve user data during retention cleanup
 

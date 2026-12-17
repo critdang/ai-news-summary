@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedUser } from "@/lib/api-auth";
-import { scrapeFullText } from "@/lib/rss/scraper";
+import { extractArticleImages, scrapeFullText } from "@/lib/rss/scraper";
 import {
   extractGitHubRepositoryOverview,
   githubTrendingRepositoryNameSchema,
@@ -17,10 +17,11 @@ export async function GET(
     const { id } = await params;
     const article = await prisma.article.findFirst({
       where: { id, source: { userId } },
-      select: { url: true },
+      select: { url: true, title: true },
     });
     if (!article) return NextResponse.json({ error: "Article not found" }, { status: 404 });
     const content = await scrapeFullText(article.url);
+    const images = extractArticleImages(content, article.url, article.title);
     const url = URL.canParse(article.url) ? new URL(article.url) : null;
     const segments = url?.pathname.split("/").filter(Boolean) ?? [];
     const candidate = url?.protocol === "https:" && url.hostname === "github.com" && segments.length === 2
@@ -33,7 +34,7 @@ export async function GET(
       ? extractGitHubRepositoryOverview(content, repository)
       : null;
     return NextResponse.json(
-      { data: { content, overview } },
+      { data: { content, overview, images } },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {

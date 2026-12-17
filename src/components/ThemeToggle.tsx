@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { Sun, Moon, Monitor } from "lucide-react";
 import { useTheme } from "@/lib/hooks/useTheme";
 import { cn } from "@/lib/utils";
+import { useLanguage } from "@/components/LanguageProvider";
 
 const THEMES = [
   { id: "light" as const, icon: Sun, label: "Light" },
@@ -19,6 +20,7 @@ export function ThemeToggle({
   compact?: boolean;
 }) {
   const { theme, setTheme } = useTheme();
+  const { t } = useLanguage();
   const systemIsDark = useSyncExternalStore(
     (onChange) => {
       const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -39,12 +41,12 @@ export function ThemeToggle({
       <button
         onClick={() => setTheme(isDark ? "light" : "dark")}
         className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 text-xs hover:bg-muted transition-colors"
-        title={`Switch to ${isDark ? "light" : "dark"} theme`}
-        aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+        title={t(isDark ? "Switch to light theme" : "Switch to dark theme")}
+        aria-label={t(isDark ? "Switch to light theme" : "Switch to dark theme")}
         aria-pressed={isDark}
       >
         {isDark ? <Sun size={14} /> : <Moon size={14} />}
-        <span className="hidden sm:inline">Theme</span>
+        <span className="hidden sm:inline">{t("Theme")}</span>
       </button>
     );
   }
@@ -57,7 +59,7 @@ export function ThemeToggle({
       <button
         onClick={() => setTheme(next)}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-sidebar-foreground hover:bg-sidebar-accent transition-colors"
-        title={`Theme: ${theme}`}
+        title={`${t("Theme")}: ${t(theme)}`}
       >
         <Icon size={16} />
       </button>
@@ -66,19 +68,19 @@ export function ThemeToggle({
 
   return (
     <div className="flex items-center rounded-lg bg-sidebar-accent/60 p-0.5">
-      {THEMES.map((t) => {
-        const Icon = t.icon;
+      {THEMES.map((option) => {
+        const Icon = option.icon;
         return (
           <button
-            key={t.id}
-            onClick={() => setTheme(t.id)}
+            key={option.id}
+            onClick={() => setTheme(option.id)}
             className={cn(
               "flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all",
-              theme === t.id
+              theme === option.id
                 ? "bg-card text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             )}
-            title={t.label}
+            title={t(option.label)}
           >
             <Icon size={12} />
           </button>

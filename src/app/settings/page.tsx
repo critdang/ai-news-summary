@@ -42,7 +42,15 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ConnectorSourceManager } from "@/components/settings/ConnectorSourceManager";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
+import { useLanguage } from "@/components/LanguageProvider";
+import { isSystemLanguage, type SystemLanguage } from "@/lib/i18n";
 import { GITHUB_BLOG_FEED, isGitHubBlogFeedUrl } from "@/lib/githubBlogFeeds";
+import {
+  AUSTRALIAN_NEWS_CATEGORY,
+  AUSTRALIAN_NEWS_FEEDS,
+  isAustralianNewsFeedUrl,
+} from "@/lib/australianNewsFeeds";
+import { canonicalizeUrl } from "@/lib/urlUtils";
 import { toast } from "sonner";
 
 type Source = {
@@ -74,6 +82,7 @@ type Run = {
 
 type Preferences = {
   language: string;
+  systemLanguage: SystemLanguage;
   retentionDays: number;
   maxArticlesPerRun: number;
   ingestionIntervalHours: 12 | 24;
@@ -97,28 +106,30 @@ const INITIAL_PROVIDER_STATUSES: ProviderStatuses = {
   mock: { state: "available", models: ["mock"] },
 };
 
-function providerStatusLabel(status: ProviderStatus): string {
-  if (status.state === "available") return "Connected";
-  if (status.state === "missing_key") return "Unavailable · API key missing";
-  if (status.state === "invalid_key") return "Unavailable · API key rejected";
-  return "Could not check connection";
+function providerStatusLabel(status: ProviderStatus, t: (message: string) => string): string {
+  if (status.state === "available") return t("Connected");
+  if (status.state === "missing_key") return t("Unavailable · API key missing");
+  if (status.state === "invalid_key") return t("Unavailable · API key rejected");
+  return t("Could not check connection");
 }
 
-function formatRelative(date: Date | null): string | null {
+function formatRelative(date: Date | null, language: SystemLanguage): string | null {
   if (!date) return "—";
   const d = new Date(date);
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 1) return "vừa xong";
-  if (diffMins < 60) return `${diffMins} phút trước`;
+  const relativeTime = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+  if (diffMins < 1) return relativeTime.format(0, "minute");
+  if (diffMins < 60) return relativeTime.format(-diffMins, "minute");
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours} giờ trước`;
+  if (diffHours < 24) return relativeTime.format(-diffHours, "hour");
   const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays} ngày trước`;
+  return relativeTime.format(-diffDays, "day");
 }
 
 export default function SettingsPage() {
+  const { setLanguage, t } = useLanguage();
   const [activeTab, setActiveTab] = useState("sources");
   const [sources, setSources] = useState<Source[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -133,6 +144,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [preferences, setPreferences] = useState<Preferences>({
     language: "vi",
+    systemLanguage: "en",
     retentionDays: 45,
     maxArticlesPerRun: 20,
     ingestionIntervalHours: 12,
@@ -159,6 +171,16 @@ export default function SettingsPage() {
     [sources, preferences.maxArticlesPerRun]
   );
   const hasGitHubBlogFeed = sources.some((source) => isGitHubBlogFeedUrl(source.url));
+  const australianNewsSourcesByUrl = new Map(
+    sources
+      .filter((source) => isAustralianNewsFeedUrl(source.url))
+      .map((source) => [canonicalizeUrl(source.url), source]),
+  );
+  const configuredAustralianNewsCount = AUSTRALIAN_NEWS_FEEDS.filter((feed) => {
+    const source = australianNewsSourcesByUrl.get(canonicalizeUrl(feed.url));
+    return source?.category === AUSTRALIAN_NEWS_CATEGORY;
+  }).length;
+  const hasAustralianNewsBundle = configuredAustralianNewsCount === AUSTRALIAN_NEWS_FEEDS.length;
   const selectedProviderStatus = providerStatuses[preferences.aiProvider];
   const selectedCredentialProvider = preferences.aiProvider === "gemini" ? "gemini" : "groq";
   const selectedModelAvailable = selectedProviderStatus.state === "available"
@@ -174,6 +196,7 @@ export default function SettingsPage() {
   const [newCategory, setNewCategory] = useState("");
   const [adding, setAdding] = useState(false);
   const [addingGitHubBlogFeed, setAddingGitHubBlogFeed] = useState(false);
+  const [addingAustralianNewsFeeds, setAddingAustralianNewsFeeds] = useState(false);
 
   const fetchSources = useCallback(async () => {
     try {
@@ -214,7 +237,7 @@ export default function SettingsPage() {
       setRuns(data.data);
       setLastSuccessfulUpdate(data.lastSuccessfulUpdate);
     } catch {
-      setError("Không tải được lịch sử ingestion. Hãy thử tải lại trang.");
+      setError("Could not load ingestion history. Please try reloading the page.");
     }
   }, []);
 
@@ -226,6 +249,9 @@ export default function SettingsPage() {
       setProviderStatuses(data.providerStatus ?? INITIAL_PROVIDER_STATUSES);
       setProviderCredentials(data.providerCredentials ?? { gemini: false, groq: false });
       const loaded = data.data as Preferences;
+      if (!isSystemLanguage(loaded.systemLanguage)) {
+        throw new Error("The system language preference is invalid");
+      }
       const statuses = data.providerStatus ?? INITIAL_PROVIDER_STATUSES;
       const providerUnavailable = statuses[loaded.aiProvider].state !== "available";
       const configuredFallback: "gemini" | "groq" = loaded.aiProvider === "groq" ? "gemini" : "groq";
@@ -240,7 +266,7 @@ export default function SettingsPage() {
       setPreferences(effective);
       return effective;
     } catch {
-      setError("Không tải được cài đặt. Hãy thử tải lại trang.");
+      setError("Could not load preferences. Please try reloading the page.");
       return null;
     }
   }, []);
@@ -315,12 +341,16 @@ export default function SettingsPage() {
         body: JSON.stringify(preferences),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Không thể lưu cài đặt");
+      if (!res.ok) throw new Error(data.error || "Could not save settings");
+      if (!isSystemLanguage(data.data.systemLanguage)) {
+        throw new Error("The system language preference returned by the server is invalid");
+      }
       setPreferences(data.data);
-      setPreferencesMessage("Settings saved. RSS scheduling and future ingestion runs will use these preferences.");
-      toast.success("Settings saved");
+      setLanguage(data.data.systemLanguage);
+      setPreferencesMessage(t("Settings saved. RSS scheduling and future ingestion runs will use these preferences."));
+      toast.success(t("Settings saved"));
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Không thể lưu cài đặt";
+      const message = err instanceof Error ? err.message : t("Could not save settings");
       setError(message);
       toast.error(message);
     } finally {
@@ -385,7 +415,7 @@ export default function SettingsPage() {
     setRefreshingPreferences(true);
     const saved = await fetchPreferences();
     if (saved) {
-      setPreferencesMessage(`Đã tải cài đặt đã lưu. Ngân sách: ${saved.maxArticlesPerRun} bài mỗi lần chạy · RSS mỗi ${saved.ingestionIntervalHours} giờ.`);
+      setPreferencesMessage(`${t("Saved settings loaded. Budget: ")}${saved.maxArticlesPerRun} ${t("articles per run")} · RSS every ${saved.ingestionIntervalHours} ${t("hours")}.`);
     }
     setRefreshingPreferences(false);
   };
@@ -394,7 +424,7 @@ export default function SettingsPage() {
     const draft = sourceLimitDrafts[source.id] ?? "";
     const value = draft.trim() === "" ? null : Number(draft);
     if (value !== null && (!Number.isInteger(value) || value < 1 || value > 50)) {
-      setError("Giới hạn mỗi nguồn phải từ 1 đến 50, hoặc để trống để dùng giới hạn chung.");
+      setError("Per-source limit must be from 1 to 50, or blank to use the global limit.");
       return;
     }
 
@@ -408,14 +438,14 @@ export default function SettingsPage() {
         body: JSON.stringify({ maxArticlesPerRun: value }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Không thể lưu giới hạn nguồn");
+      if (!res.ok) throw new Error(data.error || "Could not save source limit");
       setSources((current) => current.map((item) => item.id === source.id
         ? { ...item, maxArticlesPerRun: data.data.maxArticlesPerRun }
         : item));
-      setSourceLimitMessages((current) => ({ ...current, [source.id]: value === null ? "Dùng giới hạn chung" : "Đã lưu" }));
+      setSourceLimitMessages((current) => ({ ...current, [source.id]: value === null ? "Using global limit" : "Saved" }));
       toast.success(`Article limit saved for “${source.title}”`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Không thể lưu giới hạn nguồn";
+      const message = err instanceof Error ? err.message : "Could not save source limit";
       setError(message);
       toast.error(message);
     } finally {
@@ -475,15 +505,101 @@ export default function SettingsPage() {
     }
   };
 
+  const handleAddAustralianNewsFeeds = async () => {
+    setError(null);
+    setAddingAustralianNewsFeeds(true);
+    let addedCount = 0;
+    let movedCount = 0;
+    const failures: string[] = [];
+
+    try {
+      const categoryResponse = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: AUSTRALIAN_NEWS_CATEGORY }),
+      });
+      const categoryData = await categoryResponse.json() as {
+        data?: { id?: string };
+        error?: string;
+      };
+      if (!categoryResponse.ok || !categoryData.data?.id) {
+        throw new Error(categoryData.error || "Could not create the Australian News category");
+      }
+      const categoryId = categoryData.data.id;
+
+      for (const feed of AUSTRALIAN_NEWS_FEEDS) {
+        try {
+          const existingSource = australianNewsSourcesByUrl.get(canonicalizeUrl(feed.url));
+          let sourceId = existingSource?.id;
+          let sourceCategoryId = existingSource?.categoryId;
+          if (!sourceId) {
+            const response = await fetch("/api/sources", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                url: feed.url,
+                title: feed.title,
+                category: AUSTRALIAN_NEWS_CATEGORY,
+              }),
+            });
+            const data = await response.json() as {
+              data?: { id?: string; categoryId?: string };
+              error?: string;
+            };
+            if (!response.ok || !data.data?.id || !data.data.categoryId) {
+              throw new Error(data.error || "Could not add this feed");
+            }
+            if (response.status === 201) addedCount += 1;
+            sourceId = data.data.id;
+            sourceCategoryId = data.data.categoryId;
+          }
+
+          if (!sourceCategoryId) throw new Error("The feed has no category");
+          if (sourceCategoryId !== categoryId) {
+            const response = await fetch(`/api/sources/${sourceId}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ categoryId }),
+            });
+            const data = await response.json() as { error?: string };
+            if (!response.ok) throw new Error(data.error || "Could not move feed to its category");
+            movedCount += 1;
+          }
+        } catch (cause) {
+          const detail = cause instanceof Error ? cause.message : "Unknown error";
+          failures.push(`${feed.title}: ${detail}`);
+        }
+      }
+
+      await Promise.all([fetchSources(), fetchFolders()]);
+      if (failures.length > 0) {
+        const message = `Australian News setup incomplete. Added ${addedCount}, moved ${movedCount}. ${failures.join("; ")}`;
+        setError(message);
+        toast.error(message);
+      } else {
+        const message = hasAustralianNewsBundle
+          ? "Australian News feeds are already set up. Refresh All Feeds to fetch articles."
+          : `Australian News ready: added ${addedCount}, moved ${movedCount}. Refresh All Feeds to fetch articles.`;
+        toast.success(message);
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Could not set up Australian News feeds";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setAddingAustralianNewsFeeds(false);
+    }
+  };
+
   const handleDeleteSource = async () => {
     if (
       !window.confirm(
-        "Xóa nguồn này sẽ xóa các bài viết liên quan. Bạn chắc chắn?"
+        t("Deleting this source will delete its articles. Are you sure?")
       )
     )
       return;
     // No DELETE route yet; show informative error.
-    setError("Xóa nguồn chưa được hỗ trợ trong MVP (sẽ thêm ở Phase 3).");
+    setError("Deleting a source is not supported in this MVP yet.");
   };
 
   const statusColor = (status: string) => {
@@ -503,20 +619,20 @@ export default function SettingsPage() {
             <SettingsIcon size={16} />
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-foreground leading-none">Cài đặt</h1>
+            <h1 className="text-sm font-semibold text-foreground leading-none">{t("Settings")}</h1>
             <p className="text-[11px] text-muted-foreground leading-none">
-              Quản lý nguồn RSS, lịch sử ingestion và sức khỏe nguồn
+              {t("Manage RSS feeds, ingestion history, and source health")}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <ThemeToggle compact />
-          <Button variant="outline" size="sm" onClick={() => router.push("/")}>Về trang đọc</Button>
+          <Button variant="outline" size="sm" onClick={() => router.push("/")}>{t("Back to reader")}</Button>
         </div>
       </header>
 
       <div className="shrink-0 border-b border-border px-4 py-2 sm:px-6">
-        <Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: "Settings" }]} loading={initialLoading} loadingText="Đang tải dữ liệu cài đặt…" />
+        <Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: "Settings" }]} loading={initialLoading} loadingText={t("Loading settings…")} />
       </div>
 
       <div className="flex flex-1 overflow-hidden">
@@ -533,22 +649,22 @@ export default function SettingsPage() {
                 <TabsTrigger value="sources" className="w-full text-left">
                   <div className="flex items-center gap-2">
                     <Rss size={14} />
-                    Nguồn RSS
+                    {t("RSS Sources")}
                   </div>
                 </TabsTrigger>
                 <TabsTrigger value="runs" className="w-full text-left">
                   <div className="flex items-center gap-2">
                     <Database size={14} />
-                    Lịch sử ingestion
+                    {t("Ingestion history")}
                   </div>
                 </TabsTrigger>
                 <TabsTrigger value="ai" className="w-full text-left">
-                  <div className="flex items-center gap-2"><Sparkles size={14} />AI Provider</div>
+                  <div className="flex items-center gap-2"><Sparkles size={14} />{t("AI Provider")}</div>
                 </TabsTrigger>
                 <TabsTrigger value="preferences" className="w-full text-left">
                   <div className="flex items-center gap-2">
                     <SlidersHorizontal size={14} />
-                    Tuỳ chọn
+                    {t("Preferences")}
                   </div>
                 </TabsTrigger>
               </TabsList>
@@ -556,13 +672,13 @@ export default function SettingsPage() {
           </aside>
 
           <main className="flex flex-1 flex-col min-w-0 overflow-hidden">
-            <nav aria-label="Mục cài đặt" className="border-b border-border px-3 py-2 md:hidden">
-              <div role="tablist" aria-label="Mục cài đặt" className="grid w-full grid-cols-4 gap-1 rounded-lg bg-muted p-1">
+            <nav aria-label={t("Settings sections")} className="border-b border-border px-3 py-2 md:hidden">
+              <div role="tablist" aria-label={t("Settings sections")} className="grid w-full grid-cols-4 gap-1 rounded-lg bg-muted p-1">
                 {[
-                  ["sources", "Nguồn"],
-                  ["runs", "Lịch sử"],
+                  ["sources", "Sources"],
+                  ["runs", "Runs"],
                   ["ai", "AI"],
-                  ["preferences", "Tuỳ chọn"],
+                  ["preferences", "Preferences"],
                 ].map(([value, label]) => (
                   <button
                     key={value}
@@ -572,7 +688,7 @@ export default function SettingsPage() {
                     onClick={() => setActiveTab(value)}
                     className={`rounded-md px-2 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`}
                   >
-                    {label}
+                    {t(label)}
                   </button>
                 ))}
               </div>
@@ -583,11 +699,11 @@ export default function SettingsPage() {
                 <ConnectorSourceManager />
                 <Card>
                   <CardHeader className="py-3">
-                    <CardTitle className="text-sm">GitHub RSS enrichment</CardTitle>
-                    <p className="mt-1 text-xs text-muted-foreground">Add stars, forks, and repository topics to GitHub RSS articles when a specific repository can be identified. Changes apply to future ingestion runs.</p>
+                    <CardTitle className="text-sm">{t("GitHub RSS enrichment")}</CardTitle>
+                    <p className="mt-1 text-xs text-muted-foreground">{t("Add stars, forks, and repository topics to GitHub RSS articles when a specific repository can be identified. Changes apply to future ingestion runs.")}</p>
                   </CardHeader>
                   <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-0">
-                    <span className="text-sm">Enable GitHub enrichment</span>
+                    <span className="text-sm">{t("Enable GitHub enrichment")}</span>
                     <Button
                       type="button"
                       variant={preferences.githubEnrichmentEnabled ? "default" : "outline"}
@@ -595,7 +711,7 @@ export default function SettingsPage() {
                       disabled={savingPreferences}
                       onClick={() => void handleToggleGitHubEnrichment()}
                     >
-                      {preferences.githubEnrichmentEnabled ? "Enabled" : "Disabled"}
+                      {preferences.githubEnrichmentEnabled ? t("Enabled") : t("Disabled")}
                     </Button>
                   </CardContent>
                 </Card>
@@ -605,44 +721,100 @@ export default function SettingsPage() {
                       <Rss size={17} />
                     </div>
                     <div className="min-w-0">
-                      <CardTitle className="text-sm">GitHub Blog · all topics</CardTitle>
-                      <p className="mt-1 text-xs text-muted-foreground">AI &amp; ML, developer skills, open source, and GitHub news in one feed.</p>
+                      <CardTitle className="text-sm">{t("GitHub Blog · all topics")}</CardTitle>
+                      <p className="mt-1 text-xs text-muted-foreground">{t("AI & ML, developer skills, open source, and GitHub news in one feed.")}</p>
                     </div>
                   </CardHeader>
                   <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-0">
                     <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
-                      GitHub currently redirects its section RSS links to this full feed. Adding it once avoids duplicate articles. After adding, refresh All Feeds to fetch its latest posts.
+                      {t("GitHub currently redirects its section RSS links to this full feed. Adding it once avoids duplicate articles. After adding, refresh All Feeds to fetch its latest posts.")}
                     </p>
                     <Button type="button" onClick={() => void handleAddGitHubBlogFeed()} disabled={addingGitHubBlogFeed || hasGitHubBlogFeed} className="shrink-0">
                       {addingGitHubBlogFeed ? <Loader2 size={14} className="mr-2 animate-spin" /> : hasGitHubBlogFeed ? <CheckCircle2 size={14} className="mr-2" /> : <Plus size={14} className="mr-2" />}
-                      {addingGitHubBlogFeed ? "Adding…" : hasGitHubBlogFeed ? "Already in your feeds" : "Add GitHub Blog"}
+                      {addingGitHubBlogFeed ? t("Adding…") : hasGitHubBlogFeed ? t("Already in your feeds") : t("Add GitHub Blog")}
                     </Button>
+                  </CardContent>
+                </Card>
+                <Card className="overflow-hidden border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.06] via-background to-muted/30">
+                  <CardHeader className="py-3">
+                    <CardTitle className="text-sm">{t("Australian News")} · 4 {t("feeds")}</CardTitle>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {t("Add SBS News, the Sydney Morning Herald, The Age, and 7NEWS to one category. Matching story URLs from the SMH and The Age feeds are deduplicated during ingestion.")}
+                    </p>
+                  </CardHeader>
+                  <CardContent className="space-y-3 pt-0">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {AUSTRALIAN_NEWS_FEEDS.map((feed) => {
+                        const source = australianNewsSourcesByUrl.get(canonicalizeUrl(feed.url));
+                        const inCategory = source?.category === AUSTRALIAN_NEWS_CATEGORY;
+                        return (
+                          <div key={feed.url} className="min-w-0 rounded-lg border border-border bg-background/70 p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-sm font-medium">{feed.title}</span>
+                              <Badge variant={inCategory ? "default" : source ? "secondary" : "outline"} className="shrink-0 text-[10px]">
+                                {inCategory ? t("Added") : source ? `${t("In")} ${source.category}` : t("Ready")}
+                              </Badge>
+                            </div>
+                            <a
+                              href={feed.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 block break-all text-[11px] leading-relaxed text-muted-foreground hover:text-primary"
+                            >
+                              {feed.url}
+                            </a>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
+                        {t("These sources are also added automatically the next time you refresh feeds. Use this button to add or organize them now.")}
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={() => void handleAddAustralianNewsFeeds()}
+                        disabled={addingAustralianNewsFeeds || hasAustralianNewsBundle}
+                        className="shrink-0"
+                      >
+                        {addingAustralianNewsFeeds
+                          ? <Loader2 size={14} className="mr-2 animate-spin" />
+                          : hasAustralianNewsBundle
+                            ? <CheckCircle2 size={14} className="mr-2" />
+                            : <Plus size={14} className="mr-2" />}
+                        {addingAustralianNewsFeeds
+                          ? t("Adding feeds…")
+                          : hasAustralianNewsBundle
+                            ? t("Already set up")
+                            : t("Add Australian News feeds")}
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between py-2">
-                    <CardTitle className="text-sm">Thêm nguồn RSS</CardTitle>
+                    <CardTitle className="text-sm">{t("Add RSS source")}</CardTitle>
                   </CardHeader>
                   <CardContent className="p-4 space-y-3">
                     <form onSubmit={handleAddSource} className="space-y-3">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         <Input
-                          aria-label="URL nguồn RSS"
+                          aria-label={t("RSS source URL")}
                           value={newUrl}
                           onChange={(e) => setNewUrl(e.target.value)}
                           placeholder="https://example.com/feed.xml"
                           className="h-9 text-sm"
                         />
                         <Input
-                          aria-label="Tên nguồn RSS (tuỳ chọn)"
+                          aria-label={t("RSS source name (optional)")}
                           value={newTitle}
                           onChange={(e) => setNewTitle(e.target.value)}
-                          placeholder="Tên nguồn (tùy chọn)"
+                          placeholder={t("Source name (optional)")}
                           className="h-9 text-sm"
                         />
                         <Button type="button" variant="outline" className="h-9 justify-start gap-2 text-sm font-normal" onClick={() => setFolderDialogOpen(true)}>
                           <FolderOpen size={14} />
-                          {newCategory || "Chọn thư mục"}
+                          {newCategory || t("Choose folder")}
                           <Pencil size={12} className="ml-auto text-muted-foreground" />
                         </Button>
                       </div>
@@ -652,14 +824,14 @@ export default function SettingsPage() {
                         className="w-full"
                       >
                         {adding ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Plus size={14} />}
-                        Thêm nguồn
+                        {t("Add source")}
                       </Button>
                     </form>
                     <Dialog open={folderDialogOpen} onOpenChange={setFolderDialogOpen}>
                       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
                         <DialogHeader>
-                          <DialogTitle>Chọn hoặc quản lý thư mục</DialogTitle>
-                          <DialogDescription>Chọn nơi lưu nguồn này, hoặc thêm thư mục và chỉnh tên, màu sắc.</DialogDescription>
+                          <DialogTitle>{t("Choose or manage folders")}</DialogTitle>
+                          <DialogDescription>{t("Choose where to save this source, or add a folder and edit its name and color.")}</DialogDescription>
                         </DialogHeader>
                         <div className="space-y-2">
                           {folders.map((folder) => {
@@ -669,13 +841,13 @@ export default function SettingsPage() {
                                 <button type="button" onClick={() => setNewCategory(folder.name)} className="flex w-full items-center gap-2 text-left text-sm font-medium">
                                   <FolderOpen size={15} style={{ color: folder.color || "#6366f1" }} />
                                   <span className="flex-1">{folder.name}</span>
-                                  <span className="text-xs text-muted-foreground">{folder._count?.sources ?? 0} nguồn</span>
+                                  <span className="text-xs text-muted-foreground">{folder._count?.sources ?? 0} {t("Sources")}</span>
                                 </button>
                                 <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
-                                  <Input aria-label={`Tên thư mục ${folder.name}`} value={draft.name} onChange={(event) => setFolderDrafts((current) => ({ ...current, [folder.id]: { ...draft, name: event.target.value } }))} className="h-8 text-xs" />
-                                  <input aria-label={`Màu thư mục ${folder.name}`} type="color" value={draft.color} onChange={(event) => setFolderDrafts((current) => ({ ...current, [folder.id]: { ...draft, color: event.target.value } }))} className="h-8 w-10 cursor-pointer rounded border border-input bg-background p-1" />
+                                  <Input aria-label={`${t("Folder name")} ${folder.name}`} value={draft.name} onChange={(event) => setFolderDrafts((current) => ({ ...current, [folder.id]: { ...draft, name: event.target.value } }))} className="h-8 text-xs" />
+                                  <input aria-label={`${t("Folder color")} ${folder.name}`} type="color" value={draft.color} onChange={(event) => setFolderDrafts((current) => ({ ...current, [folder.id]: { ...draft, color: event.target.value } }))} className="h-8 w-10 cursor-pointer rounded border border-input bg-background p-1" />
                                   <Button type="button" size="sm" variant="outline" disabled={savingFolderId === folder.id} onClick={() => void handleSaveFolder(folder)}>
-                                    {savingFolderId === folder.id ? <Loader2 size={13} className="animate-spin" /> : "Lưu"}
+                                    {savingFolderId === folder.id ? <Loader2 size={13} className="animate-spin" /> : t("Save")}
                                   </Button>
                                 </div>
                               </div>
@@ -683,13 +855,13 @@ export default function SettingsPage() {
                           })}
                         </div>
                         <form onSubmit={handleCreateFolder} className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-                          <Input aria-label="Tên thư mục mới" value={newFolderName} onChange={(event) => setNewFolderName(event.target.value)} placeholder="Tên thư mục mới" className="h-9 min-w-36 flex-1" required />
-                          <input aria-label="Màu thư mục mới" type="color" value={newFolderColor} onChange={(event) => setNewFolderColor(event.target.value)} className="h-9 w-11 cursor-pointer rounded border border-input bg-background p-1" />
+                          <Input aria-label={t("New folder name")} value={newFolderName} onChange={(event) => setNewFolderName(event.target.value)} placeholder={t("New folder name")} className="h-9 min-w-36 flex-1" required />
+                          <input aria-label={t("New folder color")} type="color" value={newFolderColor} onChange={(event) => setNewFolderColor(event.target.value)} className="h-9 w-11 cursor-pointer rounded border border-input bg-background p-1" />
                           <Button type="submit" disabled={savingFolder || !newFolderName.trim()}>
-                            {savingFolder ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />} Thêm
+                            {savingFolder ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />} {t("Add")}
                           </Button>
                         </form>
-                        <Button type="button" onClick={() => setFolderDialogOpen(false)}>Xong</Button>
+                        <Button type="button" onClick={() => setFolderDialogOpen(false)}>{t("Done")}</Button>
                       </DialogContent>
                     </Dialog>
                     {error && (
@@ -702,13 +874,13 @@ export default function SettingsPage() {
 
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between py-2">
-                    <CardTitle className="text-sm">Danh sách nguồn ({sources.length})</CardTitle>
+                    <CardTitle className="text-sm">{t("Feed list")} ({sources.length})</CardTitle>
                   </CardHeader>
                   <CardContent className="p-0">
                     <div className="border-t border-border divide-y divide-border">
                       {sources.length === 0 ? (
                         <div className="p-4 text-center text-sm text-muted-foreground">
-                          Chưa có nguồn RSS. Thêm nguồn ở trên rồi chạy ingestion.
+                          {t("No RSS feeds yet. Add one above, then run ingestion.")}
                         </div>
                       ) : (
                         folders.map((folder) => {
@@ -738,17 +910,17 @@ export default function SettingsPage() {
                                 {s.url}
                               </a>
                               <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-                                <span>{s._count.articles} bài viết</span>
+                                <span>{s._count.articles} {t("Articles")}</span>
                                 {s.lastFetched && (
-                                  <span>· Lần cuối: {formatRelative(s.lastFetched)}</span>
+                                  <span>· {t("Last fetched: ")}{formatRelative(s.lastFetched, preferences.systemLanguage)}</span>
                                 )}
                                 {s.errorCount > 0 && (
-                                  <span className="text-destructive">{s.errorCount} lỗi</span>
+                                  <span className="text-destructive">{s.errorCount} {t("errors")}</span>
                                 )}
                               </div>
                             </div>
                             <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
-                              <label className="sr-only" htmlFor={`source-category-${s.id}`}>Thư mục của {s.title}</label>
+                              <label className="sr-only" htmlFor={`source-category-${s.id}`}>{t("Folder for")} {s.title}</label>
                               <select
                                 id={`source-category-${s.id}`}
                                 value={s.categoryId}
@@ -779,7 +951,7 @@ export default function SettingsPage() {
                               >
                                 {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
                               </select>
-                              <label className="sr-only" htmlFor={`source-limit-${s.id}`}>Giới hạn bài viết cho {s.title}</label>
+                              <label className="sr-only" htmlFor={`source-limit-${s.id}`}>{t("Article limit for")} {s.title}</label>
                               <Input
                                 id={`source-limit-${s.id}`}
                                 type="number"
@@ -799,7 +971,7 @@ export default function SettingsPage() {
                                 disabled={savingSourceLimit === s.id}
                                 className="h-8 px-2 text-xs"
                               >
-                                {savingSourceLimit === s.id ? <Loader2 size={12} className="animate-spin" /> : "Lưu"}
+                                {savingSourceLimit === s.id ? <Loader2 size={12} className="animate-spin" /> : t("Save")}
                               </Button>
                               {s.health && s.health.consecutiveFailures > 0 && (
                                 <AlertTriangle size={12} className="text-destructive" />
@@ -812,15 +984,15 @@ export default function SettingsPage() {
                                 size="sm"
                                 onClick={() => handleDeleteSource()}
                                 className="h-7 px-1.5 p-0"
-                                title="Xóa nguồn"
-                                aria-label={`Xóa nguồn ${s.title}`}
+                                title={t("Delete source")}
+                                aria-label={`${t("Delete source")} ${s.title}`}
                               >
                                 <Trash2 size={12} />
                               </Button>
                             </div>
                             <div className="w-full text-[10px] text-muted-foreground" id={`source-limit-help-${s.id}`}>
-                              {sourceLimitDrafts[s.id] === "" ? `Tự chia: ${sourceAllocations.get(s.id) ?? 0} bài` : `Phân bổ riêng: ${sourceLimitDrafts[s.id]} bài`}
-                              {sourceLimitMessages[s.id] ? ` · ${sourceLimitMessages[s.id]}` : ""}
+                              {sourceLimitDrafts[s.id] === "" ? `${t("Auto allocation: ")}${sourceAllocations.get(s.id) ?? 0} ${t("articles")}` : `${t("Custom allocation: ")}${sourceLimitDrafts[s.id]} ${t("articles")}`}
+                              {sourceLimitMessages[s.id] ? ` · ${t(sourceLimitMessages[s.id])}` : ""}
                             </div>
                           </div>
                             ))}
@@ -837,12 +1009,12 @@ export default function SettingsPage() {
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between py-2">
                     <div>
-                      <CardTitle className="text-sm">Lịch sử ingestion</CardTitle>
+                      <CardTitle className="text-sm">{t("Ingestion history")}</CardTitle>
                       <p className="mt-1 text-xs text-muted-foreground" aria-live="polite">
-                        Cập nhật thành công gần nhất: {formatRelative(lastSuccessfulUpdate ? new Date(lastSuccessfulUpdate) : null)}
+                        {t("Last successful update: ")}{formatRelative(lastSuccessfulUpdate ? new Date(lastSuccessfulUpdate) : null, preferences.systemLanguage)}
                       </p>
                       <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
-                        Ingestion chỉ tải RSS và không gọi AI. Trạng thái partial nghĩa là một số nguồn RSS lỗi; lỗi tạo AI summary được hiển thị riêng trên từng bài viết.
+                        {t("Ingestion only fetches RSS and does not call AI. Partial means some RSS sources failed; AI summary failures are shown on each article.")}
                       </p>
                     </div>
                   </CardHeader>
@@ -850,7 +1022,7 @@ export default function SettingsPage() {
                     <div className="border-t border-border divide-y divide-border">
                       {runs.length === 0 ? (
                         <div className="p-4 text-center text-sm text-muted-foreground">
-                          Chưa có lần ingestion nào.
+                          {t("No ingestion runs yet.")}
                         </div>
                       ) : (
                         runs.map((r) => (
@@ -858,18 +1030,18 @@ export default function SettingsPage() {
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2">
                                 <Badge variant="secondary" className={`px-2 py-1 text-xs ${statusColor(r.status)}`}>
-                                  {r.status === "partial" ? "Partial · một số nguồn lỗi" : r.status === "completed" ? "Completed" : r.status === "failed" ? "Failed" : r.status}
+                                  {r.status === "partial" ? t("Partial · some sources failed") : r.status === "completed" ? t("Completed") : r.status === "failed" ? t("Failed") : r.status}
                                 </Badge>
                                 <span className="ml-auto text-[11px] text-muted-foreground">
-                                  {formatRelative(r.completedAt || r.startedAt)}
+                                  {formatRelative(r.completedAt || r.startedAt, preferences.systemLanguage)}
                                 </span>
                               </div>
                               <div className="flex items-center gap-3 text-[11px] text-muted-foreground mt-1">
-                                <span>{r.newCount} mới / {r.articleCount} tổng</span>
+                                <span>{r.newCount} {t("new")} / {r.articleCount} {t("total")}</span>
                                 <span>·</span>
-                                <span>{r.sourcesProcessed} nguồn</span>
+                                <span>{r.sourcesProcessed} {t("sources")}</span>
                                 {r.errorCount > 0 && (
-                                  <span className="text-destructive">{r.errorCount} lỗi</span>
+                                  <span className="text-destructive">{r.errorCount} {t("errors")}</span>
                                 )}
                               </div>
                               {r.errorMessage && (
@@ -889,8 +1061,8 @@ export default function SettingsPage() {
             <TabsContent value="ai">
               <Card className="mx-auto max-w-3xl">
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-sm"><Cpu size={16} className="text-primary" />AI Provider</CardTitle>
-                  <p className="text-xs text-muted-foreground">Choose the provider and model here, then save. Your choice is stored in Supabase for your account, so you do not need to edit .env. Provider credentials stay on the server. RSS ingestion stores articles without calling AI.</p>
+                  <CardTitle className="flex items-center gap-2 text-sm"><Cpu size={16} className="text-primary" />{t("AI Provider")}</CardTitle>
+                  <p className="text-xs text-muted-foreground">{t("Choose the provider and model here, then save. Your choice is stored in Supabase for your account, so you do not need to edit .env. Provider credentials stay on the server. RSS ingestion stores articles without calling AI.")}</p>
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleSavePreferences} className="space-y-5">
@@ -902,9 +1074,9 @@ export default function SettingsPage() {
                       ] as const).map(({ value, label, description, Icon }) => (
                         <button key={value} type="button" onClick={() => setPreferences((current) => ({ ...current, aiProvider: value, aiModel: AI_MODELS[value][0] }))} aria-pressed={preferences.aiProvider === value} className={`rounded-xl border p-4 text-left transition-colors ${preferences.aiProvider === value ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}>
                           <Icon size={18} className={preferences.aiProvider === value ? "text-primary" : "text-muted-foreground"} />
-                        <span className="mt-2 flex items-center gap-2 text-sm font-semibold">{label}{preferences.aiProvider === value && <Badge variant="outline" className="px-1.5 py-0 text-[9px]">Selected</Badge>}</span>
-                          <span className="mt-1 block text-xs text-muted-foreground">{description}</span>
-                          <span className={`mt-3 inline-flex items-center gap-1 text-[11px] ${providerStatuses[value].state === "available" ? "text-emerald-500" : "text-amber-500"}`}>{providerStatusLabel(providerStatuses[value])}</span>
+                        <span className="mt-2 flex items-center gap-2 text-sm font-semibold">{label}{preferences.aiProvider === value && <Badge variant="outline" className="px-1.5 py-0 text-[9px]">{t("Selected")}</Badge>}</span>
+                          <span className="mt-1 block text-xs text-muted-foreground">{t(description)}</span>
+                            <span className={`mt-3 inline-flex items-center gap-1 text-[11px] ${providerStatuses[value].state === "available" ? "text-emerald-500" : "text-amber-500"}`}>{providerStatusLabel(providerStatuses[value], t)}</span>
                         </button>
                       ))}
                     </div>
@@ -912,7 +1084,7 @@ export default function SettingsPage() {
                       <section className="space-y-3 rounded-xl border border-border p-4" aria-labelledby="provider-key-heading">
                         <div>
                           <h3 id="provider-key-heading" className="flex items-center gap-2 text-sm font-semibold"><KeyRound size={15} />{preferences.aiProvider === "groq" ? "Groq" : "Gemini"} API key</h3>
-                          <p className="mt-1 text-xs text-muted-foreground">Enter your key here. It is encrypted on the server and never shown again. Leave blank until you are ready to save a new key.</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{t("Enter your key here. It is encrypted on the server and never shown again. Leave blank until you are ready to save a new key.")}</p>
                         </div>
                         <label className="sr-only" htmlFor="provider-api-key">{preferences.aiProvider} API key</label>
                         <div className="relative">
@@ -922,45 +1094,45 @@ export default function SettingsPage() {
                             autoComplete="new-password"
                             value={providerKeyDrafts[selectedCredentialProvider]}
                             onChange={(event) => setProviderKeyDrafts((current) => ({ ...current, [selectedCredentialProvider]: event.target.value }))}
-                            placeholder={providerCredentials[selectedCredentialProvider] ? "Key saved · enter a new key to replace" : "Paste your API key"}
+                            placeholder={providerCredentials[selectedCredentialProvider] ? t("Key saved · enter a new key to replace") : t("Paste your API key")}
                             className="pr-10 font-mono"
                           />
                           <button
                             type="button"
                             onClick={() => setShowProviderKey((visible) => !visible)}
                             className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground hover:text-foreground"
-                            aria-label={showProviderKey ? "Hide API key" : "Show API key"}
-                            title={showProviderKey ? "Hide API key" : "Show API key"}
+                            aria-label={showProviderKey ? t("Hide API key") : t("Show API key")}
+                            title={showProviderKey ? t("Hide API key") : t("Show API key")}
                           >
                             {showProviderKey ? <EyeOff size={16} /> : <Eye size={16} />}
                           </button>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <Button type="button" variant="outline" disabled={savingProviderKey === selectedCredentialProvider || providerKeyDrafts[selectedCredentialProvider].trim().length < 8} onClick={() => void handleSaveProviderKey(selectedCredentialProvider)}>
-                            {savingProviderKey === selectedCredentialProvider && <Loader2 size={13} className="mr-2 animate-spin" />}Save API key
+                            {savingProviderKey === selectedCredentialProvider && <Loader2 size={13} className="mr-2 animate-spin" />}{t("Save API key")}
                           </Button>
-                          {providerCredentials[selectedCredentialProvider] && <Button type="button" variant="ghost" disabled={savingProviderKey === selectedCredentialProvider} onClick={() => void handleSaveProviderKey(selectedCredentialProvider, true)}>Remove saved key</Button>}
-                          <span className="text-xs text-muted-foreground">{providerCredentials[selectedCredentialProvider] ? "A key is configured" : "No personal key saved"}</span>
+                          {providerCredentials[selectedCredentialProvider] && <Button type="button" variant="ghost" disabled={savingProviderKey === selectedCredentialProvider} onClick={() => void handleSaveProviderKey(selectedCredentialProvider, true)}>{t("Remove saved key")}</Button>}
+                          <span className="text-xs text-muted-foreground">{providerCredentials[selectedCredentialProvider] ? t("A key is configured") : t("No personal key saved")}</span>
                         </div>
-                        {providerKeyMessage && <p role="status" className="text-sm text-green-700 dark:text-green-400">{providerKeyMessage}</p>}
+                        {providerKeyMessage && <p role="status" className="text-sm text-green-700 dark:text-green-400">{t(providerKeyMessage)}</p>}
                       </section>
                     )}
                     <div className="space-y-2">
-                      <label htmlFor="ai-model" className="text-sm font-medium">Model</label>
+                      <label htmlFor="ai-model" className="text-sm font-medium">{t("Model")}</label>
                       <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-sm">
-                        <span className="text-muted-foreground">Currently selected: </span>
+                        <span className="text-muted-foreground">{t("Currently selected: ")}</span>
                         <strong>{preferences.aiProvider === "gemini" ? "Gemini" : preferences.aiProvider === "groq" ? "Groq" : "Mock"} · {preferences.aiModel}</strong>
                       </div>
                       {selectedProviderStatus.state !== "available" || !selectedModelAvailable ? <p className="text-xs text-amber-600 dark:text-amber-400">
-                        {selectedProviderStatus.state === "invalid_key"
+                        {t(selectedProviderStatus.state === "invalid_key"
                           ? "The selected provider rejected its API key."
                           : selectedProviderStatus.state === "missing_key"
                             ? "The selected provider API key is not configured."
                             : selectedProviderStatus.state === "unreachable"
                               ? "The selected provider could not be checked right now."
-                              : "The selected model is unavailable to this provider account."}
-                        {fallbackModel && providerStatuses[fallbackProvider].state === "available" && <> Requests may fall back to {fallbackProvider === "groq" ? "Groq" : "Gemini"} · {fallbackModel}.</>}
-                      </p> : <p className="text-xs text-emerald-600 dark:text-emerald-400">This model is available and will be preferred for new AI requests.</p>}
+                              : "The selected model is unavailable to this provider account.")}
+                        {fallbackModel && providerStatuses[fallbackProvider].state === "available" && <> {t("Requests may fall back to ")}{fallbackProvider === "groq" ? "Groq" : "Gemini"} · {fallbackModel}.</>}
+                      </p> : <p className="text-xs text-emerald-600 dark:text-emerald-400">{t("This model is available and will be preferred for new AI requests.")}</p>}
                       <select id="ai-model" value={preferences.aiModel} onChange={(event) => setPreferences((current) => ({ ...current, aiModel: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {AI_MODELS[preferences.aiProvider].map((model) => {
                           const status = providerStatuses[preferences.aiProvider];
@@ -975,13 +1147,13 @@ export default function SettingsPage() {
                           return <option key={model} value={model} disabled={status.state === "available" && !modelAvailable}>{model}{preferences.aiProvider === "mock" ? " (available)" : availability}</option>;
                         })}
                       </select>
-                      <p className="text-xs text-muted-foreground">Connection and model availability are checked against the provider API. Credentials stay on the server. If the selected provider fails during a request, a configured fallback may be tried.</p>
+                      <p className="text-xs text-muted-foreground">{t("Connection and model availability are checked against the provider API. Credentials stay on the server. If the selected provider fails during a request, a configured fallback may be tried.")}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
-                      <Button type="submit" disabled={savingPreferences}>{savingPreferences && <Loader2 size={14} className="mr-2 animate-spin" />}Save AI settings</Button>
-                      {preferencesMessage && <p role="status" className="text-sm text-green-700 dark:text-green-400">{preferencesMessage}</p>}
+                      <Button type="submit" disabled={savingPreferences}>{savingPreferences && <Loader2 size={14} className="mr-2 animate-spin" />}{t("Save AI settings")}</Button>
+                      {preferencesMessage && <p role="status" className="text-sm text-green-700 dark:text-green-400">{t(preferencesMessage)}</p>}
                     </div>
-                    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
                   </form>
                 </CardContent>
               </Card>
@@ -990,20 +1162,40 @@ export default function SettingsPage() {
               <Card className="mx-auto max-w-2xl">
                 <CardHeader className="flex flex-row items-start justify-between gap-3">
                   <div>
-                    <CardTitle className="text-sm">Tuỳ chọn đọc và ingestion</CardTitle>
+                    <CardTitle className="text-sm">{t("Reading and ingestion preferences")}</CardTitle>
                   <p className="text-xs text-muted-foreground">
-                    Thay đổi và lưu tại đây — các giá trị được lưu trong Supabase và áp dụng cho worker tiếp theo. Không cần chỉnh sửa file .env.
+                    {t("Change and save settings here. Values are stored in Supabase and applied to the next worker run. No .env changes are needed.")}
                   </p>
                   </div>
                   <Button type="button" variant="outline" size="sm" onClick={() => void handleRefreshPreferences()} disabled={refreshingPreferences}>
                     {refreshingPreferences ? <Loader2 size={14} className="mr-2 animate-spin" /> : <RefreshCw size={14} className="mr-2" />}
-                    Tải cài đặt đã lưu
+                    {t("Load saved settings")}
                   </Button>
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleSavePreferences} className="space-y-5">
                     <div className="space-y-2">
-                      <label htmlFor="summary-language" className="text-sm font-medium">Ngôn ngữ tóm tắt</label>
+                      <label htmlFor="system-language" className="text-sm font-medium">{t("System language")}</label>
+                      <select
+                        id="system-language"
+                        value={preferences.systemLanguage}
+                        onChange={(e) => {
+                          const language = e.target.value;
+                          if (isSystemLanguage(language)) {
+                            setPreferences((current) => ({ ...current, systemLanguage: language }));
+                          }
+                        }}
+                        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <option value="en">English</option>
+                        <option value="vi">Tiếng Việt</option>
+                      </select>
+                      <p className="text-xs text-muted-foreground">
+                        {t("Choose the language used for menus, controls, messages, and AI chat replies. Summary language remains a separate preference for article and briefing summaries.")}
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      <label htmlFor="summary-language" className="text-sm font-medium">{t("Summary language")}</label>
                       <select
                         id="summary-language"
                         value={preferences.language}
@@ -1013,9 +1205,12 @@ export default function SettingsPage() {
                         <option value="vi">Tiếng Việt</option>
                         <option value="en">English</option>
                       </select>
+                      <p className="text-xs text-muted-foreground">
+                        {t("Choose the language used for AI-generated article summaries and briefings.")}
+                      </p>
                     </div>
                     <div className="space-y-2">
-                      <label htmlFor="retention-days" className="text-sm font-medium">Thời gian lưu bài viết (30–60 ngày)</label>
+                      <label htmlFor="retention-days" className="text-sm font-medium">{t("Article retention (30–60 days)")}</label>
                       <Input
                         id="retention-days"
                         type="number"
@@ -1026,23 +1221,23 @@ export default function SettingsPage() {
                         value={preferences.retentionDays}
                         onChange={(e) => setPreferences((current) => ({ ...current, retentionDays: Number(e.target.value) }))}
                       />
-                      <p className="text-xs text-muted-foreground">Bài đã lưu và bài có ghi chú sẽ được giữ lại.</p>
+                      <p className="text-xs text-muted-foreground">{t("Saved articles and articles with notes are kept.")}</p>
                     </div>
                     <div className="space-y-2">
-                      <label htmlFor="rss-schedule" className="text-sm font-medium">Scheduled RSS update</label>
+                      <label htmlFor="rss-schedule" className="text-sm font-medium">{t("Scheduled RSS update")}</label>
                       <select
                         id="rss-schedule"
                         value={preferences.ingestionIntervalHours}
                         onChange={(e) => setPreferences((current) => ({ ...current, ingestionIntervalHours: Number(e.target.value) as 12 | 24 }))}
                         className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <option value={12}>Twice daily (about every 12 hours)</option>
-                        <option value={24}>Daily (about every 24 hours)</option>
+                        <option value={12}>{t("Twice daily (about every 12 hours)")}</option>
+                        <option value={24}>{t("Daily (about every 24 hours)")}</option>
                       </select>
-                      <p className="text-xs text-muted-foreground">Vercel Hobby Cron checks once daily at 07:00 UTC. Manual refresh runs immediately.</p>
+                      <p className="text-xs text-muted-foreground">{t("Vercel Hobby Cron checks once daily at 07:00 UTC. Manual refresh runs immediately.")}</p>
                     </div>
                     <div className="space-y-2">
-                      <label htmlFor="article-limit" className="text-sm font-medium">Tổng bài viết mỗi lần ingestion (1–50)</label>
+                      <label htmlFor="article-limit" className="text-sm font-medium">{t("Total articles per ingestion (1–50)")}</label>
                       <Input
                         id="article-limit"
                         type="number"
@@ -1053,16 +1248,16 @@ export default function SettingsPage() {
                         value={preferences.maxArticlesPerRun}
                         onChange={(e) => setPreferences((current) => ({ ...current, maxArticlesPerRun: Number(e.target.value) }))}
                       />
-                      <p className="text-xs text-muted-foreground">Đây là tổng ngân sách cho mọi nguồn. Nguồn chưa đặt phân bổ riêng sẽ được chia đều phần còn lại.</p>
+                      <p className="text-xs text-muted-foreground">{t("This is the total budget for all sources. Sources without their own allocation evenly share the remaining amount.")}</p>
                     </div>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                       <Button type="submit" disabled={savingPreferences}>
                         {savingPreferences && <Loader2 size={14} className="mr-2 animate-spin" />}
-                        Lưu tuỳ chọn
+                        {t("Save preferences")}
                       </Button>
-                      {preferencesMessage && <p role="status" className="text-sm text-green-700 dark:text-green-400">{preferencesMessage}</p>}
+                      {preferencesMessage && <p role="status" className="text-sm text-green-700 dark:text-green-400">{t(preferencesMessage)}</p>}
                     </div>
-                    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
                   </form>
                 </CardContent>
               </Card>

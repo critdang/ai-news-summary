@@ -1,4 +1,5 @@
 import { validatePreferencesInput } from "@/lib/preferences";
+import { translate } from "@/lib/i18n";
 
 describe("validatePreferencesInput", () => {
   it("accepts supported language codes and bounded values", () => {
@@ -32,6 +33,33 @@ describe("validatePreferencesInput", () => {
         aiModel: "gemini-2.5-flash",
       },
     });
+  });
+
+  it("accepts and validates system language independently from summary language", () => {
+    expect(validatePreferencesInput({
+      language: "en",
+      systemLanguage: "vi",
+      retentionDays: 45,
+      maxArticlesPerRun: 50,
+      ingestionIntervalHours: 12,
+    })).toMatchObject({
+      ok: true,
+      value: { language: "en", systemLanguage: "vi" },
+    });
+
+    expect(validatePreferencesInput({
+      language: "vi",
+      systemLanguage: "fr",
+      retentionDays: 45,
+      maxArticlesPerRun: 50,
+      ingestionIntervalHours: 12,
+    })).toMatchObject({ ok: false, error: "System language must be en or vi" });
+  });
+
+  it("translates common UI text for Vietnamese while keeping English as the fallback", () => {
+    expect(translate("vi", "System language")).toBe("Ngôn ngữ giao diện");
+    expect(translate("en", "System language")).toBe("System language");
+    expect(translate("vi", "Publisher supplied title")).toBe("Publisher supplied title");
   });
 
   it("rejects models that do not match the selected provider", () => {

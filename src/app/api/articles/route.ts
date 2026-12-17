@@ -15,6 +15,7 @@ import {
   getGitHubBlogTopics,
   isGitHubBlogFeedUrl,
 } from "@/lib/githubBlogFeeds";
+import { parseArticleContentImages } from "@/lib/rss/articleImages";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -135,6 +136,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       summary: a.summary,
       imageUrl: a.imageUrl,
       aiSummary: a.aiSummary,
+      aiDetailedStory: a.aiDetailedStory,
+      aiDetailedStoryImages: parseArticleContentImages(a.aiDetailedStoryImages),
       relevanceScore: a.relevanceScore,
       relevanceExplanation: a.relevanceExplanation,
       processingStatus: a.processingStatus,

@@ -9,6 +9,7 @@
 
 import { prisma } from "@/lib/prisma";
 import {
+  ensureAustralianNewsSources,
   ensureDefaultCategories,
   ensureGitHubBlogSource,
   markStaleIngestionRuns,
@@ -20,7 +21,7 @@ import { GITHUB_BLOG_FEED } from "@/lib/githubBlogFeeds";
 // Mock Prisma so no real database is touched.
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    source: { update: jest.fn(), findMany: jest.fn(), upsert: jest.fn() },
+    source: { create: jest.fn(), update: jest.fn(), findMany: jest.fn(), upsert: jest.fn() },
     article: { findMany: jest.fn(), create: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
     category: { findUnique: jest.fn(), create: jest.fn(), upsert: jest.fn() },
     feedHealth: {
@@ -66,9 +67,10 @@ jest.mock("@/lib/rss/parser", () => ({
 import { parseFeed } from "@/lib/rss/parser";
 import { canonicalizeUrl } from "@/lib/urlUtils";
 import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/githubRssEnrichment";
+import { AUSTRALIAN_NEWS_CATEGORY, AUSTRALIAN_NEWS_FEEDS } from "@/lib/australianNewsFeeds";
 
 const mockPrisma = prisma as unknown as {
-  source: { update: jest.Mock; findMany: jest.Mock; upsert: jest.Mock };
+  source: { create: jest.Mock; update: jest.Mock; findMany: jest.Mock; upsert: jest.Mock };
   article: { findMany: jest.Mock; create: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock };
   category: { findUnique: jest.Mock; create: jest.Mock; upsert: jest.Mock };
   feedHealth: {
@@ -96,6 +98,14 @@ beforeEach(() => {
   mockPrisma.article.findMany.mockResolvedValue([]);
   mockPrisma.article.create.mockResolvedValue({ id: "art_1" });
   mockPrisma.article.updateMany.mockResolvedValue({ count: 1 });
+  mockPrisma.source.create.mockImplementation(async ({ data }: { data: { url: string; categoryId: string } }) => ({
+    id: `source-${data.url}`,
+    ...data,
+  }));
+  mockPrisma.source.update.mockImplementation(async ({ where, data }: { where: { id: string }; data: { categoryId: string } }) => ({
+    id: where.id,
+    ...data,
+  }));
   mockPrisma.source.findMany.mockResolvedValue([]);
   mockPrisma.source.upsert.mockResolvedValue({ id: "src_github_blog" });
   mockPrisma.category.findUnique.mockResolvedValue(null);
@@ -232,9 +242,67 @@ describe("default categories", () => {
   });
 });
 
+describe("Australian News sources", () => {
+  it("adds the four feeds under one per-user category and creates feed-health rows", async () => {
+    mockPrisma.category.upsert.mockResolvedValue({ id: "australian-news-category" });
+
+    await ensureAustralianNewsSources("test-user");
+
+    expect(mockPrisma.category.upsert).toHaveBeenCalledWith({
+      where: { userId_slug: { userId: "test-user", slug: "australian-news" } },
+      update: {},
+      create: {
+        name: AUSTRALIAN_NEWS_CATEGORY,
+        slug: "australian-news",
+        sortOrder: 7,
+        userId: "test-user",
+      },
+    });
+    expect(mockPrisma.source.create).toHaveBeenCalledTimes(4);
+    for (const feed of AUSTRALIAN_NEWS_FEEDS) {
+      expect(mockPrisma.source.create).toHaveBeenCalledWith({
+        data: {
+          title: feed.title,
+          url: feed.url,
+          categoryId: "australian-news-category",
+          userId: "test-user",
+        },
+      });
+    }
+    expect(mockPrisma.feedHealth.upsert).toHaveBeenCalledTimes(4);
+  });
+
+  it("reuses equivalent URLs and moves existing sources into the Australian News category", async () => {
+    mockPrisma.category.upsert.mockResolvedValue({ id: "australian-news-category" });
+    mockPrisma.source.findMany.mockResolvedValue([
+      {
+        id: "existing-sbs",
+        url: "https://www.sbs.com.au/news/feed?utm_source=fastnews",
+        categoryId: "old-category",
+      },
+      ...AUSTRALIAN_NEWS_FEEDS.slice(1).map((feed, index) => ({
+        id: `existing-${index}`,
+        url: feed.url,
+        categoryId: "australian-news-category",
+      })),
+    ]);
+
+    await ensureAustralianNewsSources("test-user");
+
+    expect(mockPrisma.source.create).not.toHaveBeenCalled();
+    expect(mockPrisma.source.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.source.update).toHaveBeenCalledWith({
+      where: { id: "existing-sbs" },
+      data: { categoryId: "australian-news-category" },
+    });
+    expect(mockPrisma.feedHealth.upsert).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe("scheduled GitHub Blog source", () => {
   it("adds and fetches one canonical source during scheduled ingestion", async () => {
     mockPrisma.source.findMany
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{
         id: "src_github_blog",

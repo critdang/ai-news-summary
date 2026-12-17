@@ -10,8 +10,11 @@ available when this file was written. It is not a production deployment report.
 - RSS parsing/ingestion with URL safety checks, canonical URL deduplication,
   bounded concurrency/budgets, feed health, and run diagnostics.
 - Bookmark/note-preserving retention cleanup.
-- On-demand article summaries and briefings through the Gemini/Groq provider
-  abstraction, plus mock mode and provider credential settings.
+- On-demand concise article explanations and separate cached detailed story
+  overviews with validated publisher images, plus briefings through the
+  Gemini/Groq provider abstraction, mock mode, and provider credential settings.
+- Authenticated AI chat grounded in recent saved-feed articles, including
+  optional selected-article context; chat transcripts are not persisted.
 - Three-panel reader, keyboard controls, settings, and Vercel Cron routes.
 - Public GitHub repository connector, project discovery, and daily metrics.
 - CI workflow and Jest tests are present.

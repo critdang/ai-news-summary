@@ -1,4 +1,23 @@
+jest.mock("isomorphic-dompurify", () => ({
+  __esModule: true,
+  default: { sanitize: (content: string) => content },
+}));
+
 import { githubRepositoryAvatarUrl, normalizeRssImageUrl, rssImageUrl } from "@/lib/rss/imageUrl";
+import { shouldAutoLoadFullArticle } from "@/lib/rss/displayContent";
+
+describe("short RSS previews", () => {
+  it("requests the publisher article for short or missing previews", () => {
+    expect(shouldAutoLoadFullArticle(null, "<p>Brief teaser.</p>")).toBe(true);
+    expect(shouldAutoLoadFullArticle(null, null)).toBe(true);
+  });
+
+  it("keeps a sufficiently detailed RSS preview without an extra fetch", () => {
+    const detailedPreview = `<p>${"A detailed publisher preview. ".repeat(10)}</p>`;
+    expect(shouldAutoLoadFullArticle(null, detailedPreview)).toBe(false);
+    expect(shouldAutoLoadFullArticle(detailedPreview, "<p>Brief teaser.</p>")).toBe(false);
+  });
+});
 
 describe("RSS image URL extraction", () => {
   it("resolves relative images from an article and ignores brand avatars", () => {

@@ -6,6 +6,7 @@ const CONTENT_TAGS = [
   "div", "span", "table", "thead", "tbody", "tfoot", "tr", "th", "td",
   "caption", "hr", "sub", "sup", "mark", "del", "ins", "abbr", "details", "summary", "img",
 ];
+const SHORT_RSS_PREVIEW_LIMIT = 240;
 
 /** Sanitize untrusted RSS HTML, preserving article images while removing executable content. */
 export function sanitizeRssHtml(content: string | null | undefined): string {
@@ -36,4 +37,11 @@ export function rssPlainText(content: string | null | undefined): string {
     .replace(/&gt;/gi, ">")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function shouldAutoLoadFullArticle(
+  summary: string | null | undefined,
+  excerpt: string | null | undefined,
+): boolean {
+  return Math.max(rssPlainText(summary).length, rssPlainText(excerpt).length) < SHORT_RSS_PREVIEW_LIMIT;
 }

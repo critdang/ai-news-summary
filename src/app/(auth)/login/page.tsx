@@ -9,8 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AuthOptions } from "@/components/auth/AuthOptions";
+import { useLanguage } from "@/components/LanguageProvider";
 
 function LoginForm() {
+  const { t } = useLanguage();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -84,12 +86,12 @@ function LoginForm() {
           {error && (
             <div className="flex items-center gap-2 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <AlertCircle size={16} />
-              {error}
+              {t(error)}
             </div>
           )}
           <div>
             <label htmlFor="username" className="mb-1.5 block text-sm font-medium">
-              Username
+              {t("Username")}
             </label>
             <div className="relative">
               <User
@@ -101,7 +103,7 @@ function LoginForm() {
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
+                placeholder={t("Username")}
                 required
                 autoFocus
                 className={cn(
@@ -115,7 +117,7 @@ function LoginForm() {
               htmlFor="password"
               className="mb-1.5 block text-sm font-medium"
             >
-              Password
+              {t("Password")}
             </label>
             <div className="relative">
               <Lock
@@ -137,7 +139,7 @@ function LoginForm() {
                 type="button"
                 onClick={() => setShowPassword((s) => !s)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={showPassword ? t("Hide password") : t("Show password")}
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
@@ -152,17 +154,17 @@ function LoginForm() {
               <Loader2 size={16} className="animate-spin" />
             ) : (
               <>
-                <span>Sign In</span>
+                <span>{t("Sign In")}</span>
                 <ArrowRight size={16} />
               </>
             )}
           </Button>
           <p className="text-center text-xs text-muted-foreground">
-            Forgot your password? Ask an admin to reset it, or run{" "}
+            {t("Forgot your password? Ask an admin to reset it, or run ")}{" "}
             <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
               scripts/reset-password.js
             </code>{" "}
-            on the server.
+            {t(" on the server.")}
           </p>
         </form>
       </CardContent>
@@ -171,6 +173,7 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
+  const { t } = useLanguage();
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-background px-4 overflow-hidden">
       {/* Background decoration */}
@@ -185,7 +188,7 @@ export default function LoginPage() {
           </div>
           <h1 className="text-2xl font-bold tracking-tight">FastNews</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Sign in to your smart RSS reader
+            {t("Sign in to your smart RSS reader")}
           </p>
         </div>
         <AuthOptions active="sign-in" />

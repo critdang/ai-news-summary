@@ -7,6 +7,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedUser } from "@/lib/api-auth";
+import { parseArticleContentImages } from "@/lib/rss/articleImages";
+import { getGitHubBlogTopics } from "@/lib/githubBlogFeeds";
 
 export async function GET(
   req: NextRequest,
@@ -25,7 +27,7 @@ export async function GET(
             id: true,
             title: true,
             url: true,
-            category: { select: { name: true } },
+            category: { select: { name: true, color: true } },
           },
         },
       },
@@ -42,7 +44,10 @@ export async function GET(
       canonicalUrl: article.canonicalUrl,
       excerpt: article.excerpt,
       summary: article.summary,
+      imageUrl: article.imageUrl,
       aiSummary: article.aiSummary,
+      aiDetailedStory: article.aiDetailedStory,
+      aiDetailedStoryImages: parseArticleContentImages(article.aiDetailedStoryImages),
       relevanceScore: article.relevanceScore,
       relevanceExplanation: article.relevanceExplanation,
       processingStatus: article.processingStatus,
@@ -50,7 +55,13 @@ export async function GET(
       githubUpdatedAt: article.githubUpdatedAt,
       firstSeenAt: article.firstSeenAt,
       source: article.source
-        ? { ...article.source, category: article.source.category.name }
+        ? {
+            id: article.source.id,
+            title: article.source.title,
+            url: article.source.url,
+            category: article.source.category.name,
+            categoryColor: article.source.category.color,
+          }
         : null,
       tags: article.tags,
       bookmarked: article.bookmarked,
@@ -58,6 +69,7 @@ export async function GET(
       githubStars: article.githubStars,
       githubForks: article.githubForks,
       githubTopics: article.githubTopics,
+      githubBlogTopics: getGitHubBlogTopics(article.url),
       createdAt: article.createdAt,
       updatedAt: article.updatedAt,
     });

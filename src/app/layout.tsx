@@ -17,7 +17,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="vi" suppressHydrationWarning className="font-sans">
+    <html lang="en" suppressHydrationWarning className="font-sans">
       <head>
         {/* Apple touch icon for iOS home screen (replace with PNG once generated) */}
         <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-192x192.svg" />

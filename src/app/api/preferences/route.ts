@@ -9,6 +9,7 @@ const defaultProvider = process.env.AI_PROVIDER === "gemini" ? "gemini" : proces
 
 const DEFAULT_PREFERENCES = {
   language: process.env.DEFAULT_LANGUAGE || "vi",
+  systemLanguage: "en" as const,
   retentionDays: 45,
   maxArticlesPerRun: Number(process.env.MAX_ARTICLES_PER_RUN || process.env.MAX_ARTICLES_PER_SOURCE) || 50,
   ingestionIntervalHours: 12 as const,
@@ -23,7 +24,7 @@ export async function GET(): Promise<NextResponse> {
     if (!userId) return response!;
     const [saved, keys] = await Promise.all([
       prisma.userPreference.findUnique({ where: { userId },
-        select: { language: true, retentionDays: true, maxArticlesPerSource: true, ingestionIntervalHours: true, aiProvider: true, aiModel: true, githubEnrichmentEnabled: true, geminiApiKeyEncrypted: true, groqApiKeyEncrypted: true },
+        select: { language: true, systemLanguage: true, retentionDays: true, maxArticlesPerSource: true, ingestionIntervalHours: true, aiProvider: true, aiModel: true, githubEnrichmentEnabled: true, geminiApiKeyEncrypted: true, groqApiKeyEncrypted: true },
       }),
       getUserProviderKeys(userId),
     ]);
@@ -35,6 +36,7 @@ export async function GET(): Promise<NextResponse> {
       data: saved
         ? {
             language: saved.language,
+            systemLanguage: saved.systemLanguage,
             retentionDays: saved.retentionDays,
             maxArticlesPerRun: saved.maxArticlesPerSource,
             ingestionIntervalHours: saved.ingestionIntervalHours,
@@ -88,13 +90,14 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const current = await prisma.userPreference.findUnique({ where: { userId }, select: { id: true, aiProvider: true, aiModel: true } });
+    const current = await prisma.userPreference.findUnique({ where: { userId }, select: { id: true, systemLanguage: true, aiProvider: true, aiModel: true } });
     const { maxArticlesPerRun, ...otherData } = validation.value;
     const aiProvider = validation.value.aiProvider ?? current?.aiProvider ?? DEFAULT_PREFERENCES.aiProvider;
     const normalizedProvider = aiProvider === "gemini" || aiProvider === "mock" ? aiProvider : "groq";
     const modelCandidate = validation.value.aiModel ?? (aiProvider === current?.aiProvider ? current?.aiModel : undefined);
     const data = {
       ...otherData,
+      systemLanguage: validation.value.systemLanguage ?? current?.systemLanguage ?? DEFAULT_PREFERENCES.systemLanguage,
       aiProvider: normalizedProvider,
       aiModel: resolveAIModel(normalizedProvider, modelCandidate),
       maxArticlesPerSource: maxArticlesPerRun,
@@ -105,6 +108,7 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({
       data: {
         language: saved.language,
+        systemLanguage: saved.systemLanguage,
         retentionDays: saved.retentionDays,
         maxArticlesPerRun: saved.maxArticlesPerSource,
         ingestionIntervalHours: saved.ingestionIntervalHours,

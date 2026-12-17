@@ -61,6 +61,8 @@ model Article {
   summary              String?   @db.Text // publisher excerpt
   imageUrl             String?
   aiSummary            String?   @db.Text // AI-generated summary
+  aiDetailedStory      String?   @db.Text // AI-generated detailed story
+  aiDetailedStoryImages Json?
   relevanceScore       Float? // 0-10 relevance score (AI interpretation)
   relevanceExplanation String? // "why it matters" explanation
   processingStatus     String // pending | completed | failed
@@ -120,6 +122,7 @@ model FeedHealth {
 model UserPreference {
   id                     String   @id @default(cuid())
   language               String   @default("vi") // summary language, default Vietnamese
+  systemLanguage         String   @default("en")
   retentionDays          Int      @default(45) // 30-60 configurable
   aiProvider             String   @default("gemini")
   aiModel                String   @default("gemini-1.5-flash")

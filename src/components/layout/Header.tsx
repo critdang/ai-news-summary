@@ -1,5 +1,6 @@
 "use client";
 
+import { useLanguage } from "@/components/LanguageProvider";
 import { cn } from "@/lib/utils";
 import {
   LayoutList,
@@ -30,6 +31,7 @@ export function Header({
   onViewModeChange,
   actions,
 }: HeaderProps) {
+  const { t } = useLanguage();
   return (
     <header className="flex min-h-[72px] h-auto flex-wrap items-center justify-between gap-3 border-b border-border bg-card/80 backdrop-blur-sm px-4 py-3 sm:px-8">
       <div className="min-w-0 flex-1">
@@ -56,8 +58,8 @@ export function Header({
                       ? "bg-card text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   )}
-                  title={option.label}
-                  aria-label={`${option.label} view`}
+                  title={t(option.label)}
+                  aria-label={t(`${option.label} view`)}
                 >
                   <Icon size={18} />
                 </button>

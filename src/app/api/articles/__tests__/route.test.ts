@@ -29,7 +29,13 @@ beforeEach(() => {
     excerpt: "<p>Publisher excerpt</p>",
     summary: "Publisher summary",
     imageUrl: "https://blog.github.com/media/story.jpg",
-    aiSummary: null,
+    aiSummary: "Saved quick explanation",
+    aiDetailedStory: "Saved detailed story",
+    aiDetailedStoryImages: [{
+      url: "https://blog.github.com/media/story.jpg",
+      alt: "The story",
+      caption: "At the scene",
+    }],
     relevanceScore: null,
     relevanceExplanation: null,
     processingStatus: "pending",
@@ -54,12 +60,19 @@ beforeEach(() => {
   mockPrisma.article.count.mockResolvedValue(1);
 });
 
-it("returns the stored publisher image URL with each article", async () => {
+it("returns saved AI content and publisher image data with each article", async () => {
   const response = await GET(new NextRequest("http://localhost/api/articles"));
   const body = await response.json();
 
   expect(response.status).toBe(200);
   expect(body.data[0].imageUrl).toBe("https://blog.github.com/media/story.jpg");
+  expect(body.data[0].aiSummary).toBe("Saved quick explanation");
+  expect(body.data[0].aiDetailedStory).toBe("Saved detailed story");
+  expect(body.data[0].aiDetailedStoryImages).toEqual([{
+    url: "https://blog.github.com/media/story.jpg",
+    alt: "The story",
+    caption: "At the scene",
+  }]);
 });
 
 it("filters a GitHub Blog topic by its article path on the selected source", async () => {

@@ -23,7 +23,10 @@ import { cn } from "@/lib/utils";
 
 type SetupStep = "checking" | "form" | "creating" | "done" | "already-done";
 
+import { useLanguage } from "@/components/LanguageProvider";
+
 export default function SetupPage() {
+  const { t } = useLanguage();
   const [step, setStep] = useState<SetupStep>("checking");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -118,15 +121,15 @@ export default function SetupPage() {
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/10">
             <CheckCircle2 className="h-7 w-7 text-accent" />
           </div>
-          <h1 className="text-2xl font-bold">Already Configured</h1>
+          <h1 className="text-2xl font-bold">{t("Already Configured")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            FastNews is already set up. Sign in or create another account.
+            {t("FastNews is already set up. Sign in or create another account.")}
           </p>
           <Button
             onClick={() => router.push("/login")}
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 font-semibold"
           >
-            Go to Sign In
+            {t("Go to Sign In")}
             <ArrowRight size={16} />
           </Button>
         </div>
@@ -151,9 +154,9 @@ export default function SetupPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent/10">
             <CheckCircle2 className="h-8 w-8 text-accent" />
           </div>
-          <h1 className="text-2xl font-bold">All Set!</h1>
+          <h1 className="text-2xl font-bold">{t("All Set!")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Your admin account is ready. Redirecting to your dashboard...
+            {t("Your admin account is ready. Redirecting to your dashboard...")}
           </p>
           <div className="mt-6">
             <Loader2 className="mx-auto h-5 w-5 animate-spin text-primary" />
@@ -177,9 +180,9 @@ export default function SetupPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary shadow-xl shadow-primary/25">
             <Rss className="h-8 w-8 text-primary-foreground" />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight">Welcome to FastNews</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{t("Welcome to FastNews")}</h1>
           <p className="mt-2 text-muted-foreground">
-            Let&apos;s set up your smart RSS reader in seconds
+            {t("Let's set up your smart RSS reader in seconds")}
           </p>
         </div>
 
@@ -197,7 +200,7 @@ export default function SetupPage() {
               <CardContent className="flex flex-col items-center gap-1.5 p-0">
                 <f.icon size={18} className={f.color} />
                 <span className="text-xs font-medium text-muted-foreground">
-                  {f.label}
+                  {t(f.label)}
                 </span>
               </CardContent>
             </Card>
@@ -209,7 +212,7 @@ export default function SetupPage() {
           <div className="mb-4 flex items-center gap-2 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-700">
             <Database size={16} />
             <span>
-              Database connection pending. Make sure PostgreSQL is running.
+              {t("Database connection pending. Make sure PostgreSQL is running.")}
             </span>
           </div>
         )}
@@ -219,22 +222,22 @@ export default function SetupPage() {
           <CardContent className="p-6">
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="mb-2">
-                <h2 className="text-lg font-semibold">Create Admin Account</h2>
+                <h2 className="text-lg font-semibold">{t("Create Admin Account")}</h2>
                 <p className="text-xs text-muted-foreground">
-                  This will be your administrator account
+                  {t("This will be your administrator account")}
                 </p>
               </div>
 
               {error && (
                 <div className="flex items-center gap-2 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
                   <AlertCircle size={16} />
-                  {error}
+                  {t(error)}
                 </div>
               )}
 
               <div>
                 <label className="mb-1.5 block text-sm font-medium">
-                  Username
+                  {t("Username")}
                 </label>
                 <div className="relative">
                   <User
@@ -245,13 +248,13 @@ export default function SetupPage() {
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="admin"
+                    placeholder={t("Username")}
                     required
                     autoFocus
                     minLength={3}
                     maxLength={30}
                     pattern="[a-zA-Z0-9_]+"
-                    title="Only letters, numbers, and underscores"
+                    title={t("Only letters, numbers, and underscores")}
                     className={cn(
                       "rounded-xl py-2.5 pl-10 pr-4 focus:border-primary focus:ring-2 focus:ring-primary/20"
                     )}
@@ -261,7 +264,7 @@ export default function SetupPage() {
 
               <div>
                 <label className="mb-1.5 block text-sm font-medium">
-                  Password
+                  {t("Password")}
                 </label>
                 <div className="relative">
                   <Lock
@@ -272,7 +275,7 @@ export default function SetupPage() {
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Min 8 characters"
+                    placeholder={t("Min 8 characters")}
                     required
                     minLength={8}
                     className={cn(
@@ -290,11 +293,11 @@ export default function SetupPage() {
                 {step === "creating" ? (
                   <>
                     <Loader2 size={16} className="animate-spin" />
-                    Setting up...
+                    {t("Setting up...")}
                   </>
                 ) : (
                   <>
-                    Launch FastNews
+                    {t("Launch FastNews")}
                     <ArrowRight size={16} />
                   </>
                 )}
@@ -304,7 +307,7 @@ export default function SetupPage() {
         </Card>
 
         <p className="mt-4 text-center text-xs text-muted-foreground">
-          Other users can create accounts from the sign-up page
+          {t("Other users can create accounts from the sign-up page")}
         </p>
       </div>
     </div>
