@@ -25,6 +25,15 @@ npm run dev
 
 Configure the values in `.env` for the services you use, including a random `AUTH_SECRET` (for example, `openssl rand -base64 32`). Never commit populated credentials. Database and AI credentials belong only in server-side or Vercel environment variables; they must not be exposed to browser code.
 
+For a local production-mode run, configure `.env` first, then build before starting the production server:
+
+```sh
+npm run build
+npm start
+```
+
+`npm start` serves an existing production build; it does not create one. Use `npm run dev` for local development.
+
 After configuring the database, apply migrations with `node --env-file-if-exists=.env ./node_modules/prisma/build/index.js migrate deploy --config prisma/prisma.config.ts`. The first visit opens `/setup`; create the initial admin account there. That first account adopts existing categories, feeds, preferences, and ingestion history. Later users can register from `/register`; their data is isolated from other accounts.
 
 Available project commands:
@@ -54,7 +63,7 @@ The reader uses three panels for feed navigation, article selection, and reading
 
 Vercel deployment, Cron schedules, reader settings, and operational checks are documented in [Phase 4 deployment](docs/PHASE4_DEPLOYMENT.md).
 
-**Discover → Projects** supports user-owned GitHub repository searches and a separate live Trending RSS view. Search results can be synced to persist project metadata and daily UTC star/fork snapshots. The RSS view reads daily, weekly, or monthly repositories by language from [GitHub Trending RSS](https://mshibanami.github.io/GitHubTrendingRSS/); the source regenerates feeds daily, and those entries are not persisted as projects or News Feed articles. Trending cards show a README image when available and fall back to the repository owner's avatar. Open a repository to see a bounded README overview, GitHub metadata (stars, forks, language, topics, license, homepage, and update date), and an on-demand AI summary using only that overview and the feed description. Setup instructions and code examples are left on GitHub; summaries are not saved. An optional server-only `GITHUB_TOKEN` raises the shared GitHub API quota for searches; the RSS view does not use it. Releases and generic JSON/REST sources are not yet implemented; see [architecture](docs/ARCHITECTURE.md).
+**Discover → Projects** supports user-owned GitHub repository searches and a separate live Trending RSS view. Search results can be synced to persist project metadata and daily UTC star/fork snapshots. The RSS view reads daily, weekly, or monthly repositories by language from [GitHub Trending RSS](https://mshibanami.github.io/GitHubTrendingRSS/); the source regenerates feeds daily, and those entries are not persisted as projects or News Feed articles. Trending cards show a README image when available and fall back to the repository owner's avatar. Open a repository to see a bounded README overview, GitHub metadata (stars, forks, language, topics, license, homepage, and update date), and an on-demand AI summary using only that overview and the feed description. Setup instructions and code examples are left on GitHub; summaries are not saved. The **RSS Library** tab groups built-in and admin-added shared feeds by publisher, including 7NEWS and VnExpress. Users subscribe independently; removing a feed stops future ingestion but preserves saved articles. Administrators can add validated public feeds through the library modal. An optional server-only `GITHUB_TOKEN` raises the shared GitHub API quota for searches; the RSS view does not use it. Releases and generic JSON/REST sources are not yet implemented; see [architecture](docs/ARCHITECTURE.md).
 
 ## Attribution and license
 

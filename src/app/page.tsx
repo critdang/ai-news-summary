@@ -115,6 +115,9 @@ type Source = {
 type CategoryOption = CategoryGroup<Source>;
 
 const PAGE_SIZE = 20;
+const CATEGORY_FILTER_PREFIX = "category:";
+const GITHUB_BLOG_ALL_FILTER_VALUE = "__github_blog_all__";
+const GITHUB_BLOG_TOPIC_FILTER_PREFIX = "github-topic:";
 
 function folderColor(name: string): string {
   let hash = 0;
@@ -672,6 +675,13 @@ export default function ReaderPage() {
     () => sources.find((source) => isGitHubBlogFeedUrl(source.url)) ?? null,
     [sources]
   );
+  const mobileFilterValue = githubTopicFilter
+    ? `${GITHUB_BLOG_TOPIC_FILTER_PREFIX}${githubTopicFilter}`
+    : githubBlogSource && sourceFilterId === githubBlogSource.id
+      ? GITHUB_BLOG_ALL_FILTER_VALUE
+      : categoryFilter
+        ? `${CATEGORY_FILTER_PREFIX}${categoryFilter}`
+        : "";
   const selectedArticleId = selectedArticle?.id ?? null;
   const selectedArticleNeedsFullText = selectedArticle
     ? !githubRepositoryAvatarUrl(selectedArticle.url)
@@ -1212,9 +1222,9 @@ export default function ReaderPage() {
                 </div>
               ))}
               {githubBlogSource && (
-                <section className="mt-4 border-t border-border pt-3">
+                <div className="mt-3 border-t border-border/70 pt-3">
                   <h2 className="mb-1 flex items-center gap-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    <Rss size={12} />GitHub Blog topics
+                    <Rss size={12} />{t("GitHub Blog topics")}
                   </h2>
                   <div className="space-y-0.5">
                     <button
@@ -1246,7 +1256,7 @@ export default function ReaderPage() {
                       </button>
                     ))}
                   </div>
-                </section>
+                </div>
               )}
               {sources.length === 0 && (
                 <p className="px-2 py-1 text-[11px] text-muted-foreground/60">{t("No feeds")}</p>
@@ -1290,36 +1300,40 @@ export default function ReaderPage() {
               )}
             </div>
             <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
-              <label className="sr-only" htmlFor="mobile-category-filter">{t("Filter by category")}</label>
+              <label className="sr-only" htmlFor="mobile-category-filter">{t("Filter by category or GitHub Blog topic")}</label>
               <select
                 id="mobile-category-filter"
-                aria-label={t("Filter by category")}
-                value={categoryFilter}
-                onChange={(e) => handleCategoryChange(e.target.value)}
+                aria-label={t("Filter by category or GitHub Blog topic")}
+                value={mobileFilterValue}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === GITHUB_BLOG_ALL_FILTER_VALUE && githubBlogSource) {
+                    handleGitHubTopicChange("", githubBlogSource.id);
+                  } else if (value.startsWith(GITHUB_BLOG_TOPIC_FILTER_PREFIX) && githubBlogSource) {
+                    handleGitHubTopicChange(value.slice(GITHUB_BLOG_TOPIC_FILTER_PREFIX.length), githubBlogSource.id);
+                  } else if (value.startsWith(CATEGORY_FILTER_PREFIX)) {
+                    handleCategoryChange(value.slice(CATEGORY_FILTER_PREFIX.length));
+                  } else {
+                    handleCategoryChange("");
+                  }
+                }}
                 className="h-10 min-w-0 rounded-md border border-input bg-background px-2 text-xs md:hidden"
               >
-                <option value="">{t("All categories")}</option>
-                {categories.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}
+                <option value="">{t("All categories and topics")}</option>
+                <optgroup label={t("Categories")}>
+                  {categories.map((category) => (
+                    <option key={category.value} value={`${CATEGORY_FILTER_PREFIX}${category.value}`}>{category.label}</option>
+                  ))}
+                </optgroup>
+                {githubBlogSource && (
+                  <optgroup label={t("GitHub Blog topics")}>
+                    <option value={GITHUB_BLOG_ALL_FILTER_VALUE}>{t("All GitHub Blog")}</option>
+                    {GITHUB_BLOG_TOPICS.map((topic) => (
+                      <option key={topic.id} value={`${GITHUB_BLOG_TOPIC_FILTER_PREFIX}${topic.id}`}>{topic.label}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
-              {githubBlogSource && (
-                <select
-                  aria-label={t("Filter by GitHub Blog topic")}
-                  value={sourceFilterId === githubBlogSource.id ? githubTopicFilter || "__all_github_blog__" : ""}
-                  onChange={(event) => {
-                    if (event.target.value) {
-                      handleGitHubTopicChange(
-                        event.target.value === "__all_github_blog__" ? "" : event.target.value,
-                        githubBlogSource.id
-                      );
-                    }
-                  }}
-                  className="h-10 min-w-0 rounded-md border border-input bg-background px-2 text-xs md:hidden"
-                >
-                  <option value="" disabled>{t("GitHub Blog topics")}</option>
-                  <option value="__all_github_blog__">{t("All GitHub Blog")}</option>
-                  {GITHUB_BLOG_TOPICS.map((topic) => <option key={topic.id} value={topic.id}>{topic.label}</option>)}
-                </select>
-              )}
               <Tabs defaultValue="all" className="col-span-2 text-[12px] sm:col-span-1">
                 <TabsList className="w-full gap-1 sm:w-auto">
                   <TabsTrigger

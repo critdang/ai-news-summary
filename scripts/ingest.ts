@@ -394,7 +394,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
   });
 
   const sources = await prisma.source.findMany({
-    where: { userId },
+    where: { userId, isActive: true },
     include: { category: { select: { name: true } } },
     orderBy: [{ category: { name: "asc" } }, { title: "asc" }],
   });

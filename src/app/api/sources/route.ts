@@ -17,7 +17,7 @@ export async function GET(): Promise<NextResponse> {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
     const sources = await prisma.source.findMany({
-      where: { userId },
+      where: { userId, isActive: true },
       orderBy: [{ category: { name: "asc" } }, { title: "asc" }],
       include: {
         category: { select: { id: true, name: true, color: true } },
@@ -79,7 +79,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       ? (await prisma.source.findMany({ where: { userId } })).find((source) => isGitHubBlogFeedUrl(source.url))
       : await prisma.source.findFirst({ where: { url: sourceUrl, userId } });
     if (existing) {
-      return NextResponse.json({ data: existing }, { status: 200 });
+      const source = existing.isActive === false
+        ? await prisma.source.update({ where: { id: existing.id }, data: { isActive: true } })
+        : existing;
+      return NextResponse.json({ data: source }, { status: 200 });
     }
 
     const slug = categorySlug(cat);

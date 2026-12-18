@@ -13,7 +13,7 @@ export async function GET(): Promise<NextResponse> {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
     const health = await prisma.feedHealth.findMany({
-      where: { source: { userId } },
+      where: { source: { userId, isActive: true } },
       include: {
         source: {
           select: {

@@ -100,6 +100,24 @@ project owner before introducing an incompatible design.
 - **Discuss before changing:** Merging these data domains or introducing
   arbitrary user-defined connector code/endpoints.
 
+### Shared RSS catalog with per-user subscriptions
+
+- **Choice:** Keep initial curated feeds as code definitions and store
+  administrator-added feeds in a shared `RssLibrarySource` table. Represent
+  each user's subscription as a separate user-owned `Source` row. Removing a
+  catalog feed deactivates only that user's row; ingestion stops, but saved
+  articles remain available.
+- **Evidence:** `src/lib/rssSourceLibrary.ts`, the source-library API routes,
+  `RssLibrarySource` and `Source` in `prisma/schema.prisma`, and the ingestion
+  worker.
+- **Why:** Reuse the existing per-user RSS ingestion model while preventing
+  one user's subscription changes from affecting another user or deleting
+  saved articles. Restrict global catalog edits to administrators.
+- **Alternatives considered:** Allowing every user to edit the shared catalog
+  or maintaining separate private catalogs.
+- **Discuss before changing:** Allowing non-admin global additions or deleting
+  saved article history when unsubscribing.
+
 ### Keep AI chat grounded in saved feeds without storing transcripts
 
 - **Choice:** General `/chat` answers from up to 20 relevant user-owned feed

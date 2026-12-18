@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { POST } from "../route";
+import { GET, POST } from "../route";
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -72,5 +72,16 @@ it("stores a section URL as the one canonical GitHub Blog source", async () => {
       title: "GitHub Blog",
       url: "https://blog.github.com/feed/",
     }),
+  }));
+});
+
+it("lists only active sources for the current user", async () => {
+  mockPrisma.source.findMany.mockResolvedValue([]);
+
+  const response = await GET();
+
+  expect(response.status).toBe(200);
+  expect(mockPrisma.source.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { userId: "user-1", isActive: true },
   }));
 });

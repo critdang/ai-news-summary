@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownWideNarrow, ArrowLeft, BookOpen, Clock, Code2, ExternalLink, GitFork, Github, Loader2, Plus, RefreshCw, Rss, Scale, Search, Settings, Sparkles, Star, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowLeft, BookOpen, ChevronDown, Clock, Code2, ExternalLink, GitFork, Github, Loader2, Plus, RefreshCw, Rss, Scale, Search, Settings, Sparkles, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -43,6 +43,20 @@ type TrendingResponse = {
   feedUrl: string;
   generatedAt: string | null;
 };
+type SourceLibraryEntry = {
+  id: string;
+  publisher: string;
+  title: string;
+  url: string;
+  category: string;
+  isSubscribed: boolean;
+};
+type SourceLibraryResponse = {
+  data?: SourceLibraryEntry[];
+  canAddSources?: boolean;
+  error?: string;
+};
+const NEW_PUBLISHER_VALUE = "new-publisher";
 type TrendingRepositoryMetadata = {
   description: string | null;
   homepage: string | null;
@@ -299,7 +313,7 @@ function TrendingRepositoryDialog({
 
 export default function ProjectsPage() {
   const { language: systemLanguage, t } = useLanguage();
-  const [view, setView] = useState<"search" | "trending">("search");
+  const [view, setView] = useState<"search" | "trending" | "library">("search");
   const [connectors, setConnectors] = useState<ConnectorConfig[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [languages, setLanguages] = useState<string[]>([]);
@@ -313,6 +327,19 @@ export default function ProjectsPage() {
   const [trendingLoading, setTrendingLoading] = useState(false);
   const [trendingError, setTrendingError] = useState("");
   const [selectedTrendingRepository, setSelectedTrendingRepository] = useState<TrendingRepository | null>(null);
+  const [sourceLibrary, setSourceLibrary] = useState<SourceLibraryEntry[]>([]);
+  const [sourceLibraryLoading, setSourceLibraryLoading] = useState(false);
+  const [sourceLibraryError, setSourceLibraryError] = useState("");
+  const [updatingLibraryId, setUpdatingLibraryId] = useState<string | null>(null);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const [libraryPublisherFilter, setLibraryPublisherFilter] = useState("");
+  const [collapsedLibraryPublishers, setCollapsedLibraryPublishers] = useState<Set<string>>(() => new Set());
+  const [canAddLibrarySources, setCanAddLibrarySources] = useState(false);
+  const [addLibraryDialogOpen, setAddLibraryDialogOpen] = useState(false);
+  const [savingLibrarySource, setSavingLibrarySource] = useState(false);
+  const [publisherSelection, setPublisherSelection] = useState("");
+  const [newPublisherName, setNewPublisherName] = useState("");
+  const [newLibrarySource, setNewLibrarySource] = useState({ title: "", url: "" });
   const [config, setConfig] = useState(EMPTY_CONFIG);
   const [name, setName] = useState("GitHub discovery");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -325,6 +352,30 @@ export default function ProjectsPage() {
   const [syncing, setSyncing] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const libraryPublishers = useMemo(
+    () => [...new Set(sourceLibrary.map((entry) => entry.publisher.trim()).filter(Boolean))]
+      .sort((left, right) => left.localeCompare(right)),
+    [sourceLibrary]
+  );
+  const filteredLibraryEntries = useMemo(() => {
+    const query = librarySearch.trim().toLowerCase();
+    return sourceLibrary.filter((entry) => {
+      if (libraryPublisherFilter && entry.publisher !== libraryPublisherFilter) return false;
+      if (!query) return true;
+      return `${entry.publisher} ${entry.title} ${entry.category} ${entry.url}`.toLowerCase().includes(query);
+    });
+  }, [libraryPublisherFilter, librarySearch, sourceLibrary]);
+  const libraryPublisherGroups = useMemo(() => {
+    const groups = new Map<string, SourceLibraryEntry[]>();
+    for (const entry of filteredLibraryEntries) {
+      const entries = groups.get(entry.publisher) ?? [];
+      entries.push(entry);
+      groups.set(entry.publisher, entries);
+    }
+    return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
+  }, [filteredLibraryEntries]);
+  const allLibraryPublishersCollapsed = libraryPublishers.length > 0
+    && libraryPublishers.every((publisher) => collapsedLibraryPublishers.has(publisher));
 
   const loadProjects = useCallback(async (filters = { search, language, sort }) => {
     const params = new URLSearchParams();
@@ -368,6 +419,95 @@ export default function ProjectsPage() {
       setTrendingError(cause instanceof Error ? cause.message : "Could not load GitHub Trending RSS.");
     } finally {
       setTrendingLoading(false);
+    }
+  };
+
+  const loadSourceLibrary = useCallback(async () => {
+    setSourceLibraryLoading(true);
+    setSourceLibraryError("");
+    try {
+      const response = await fetch("/api/source-library", { cache: "no-store" });
+      const payload = await response.json() as SourceLibraryResponse;
+      if (!response.ok || !payload.data) {
+        throw new Error(payload.error ?? "Could not load the RSS source library.");
+      }
+      setSourceLibrary(payload.data);
+      setCanAddLibrarySources(payload.canAddSources === true);
+    } catch (cause) {
+      setSourceLibraryError(cause instanceof Error ? cause.message : "Could not load the RSS source library.");
+    } finally {
+      setSourceLibraryLoading(false);
+    }
+  }, []);
+
+  const toggleLibrarySubscription = async (entry: SourceLibraryEntry) => {
+    setUpdatingLibraryId(entry.id);
+    setSourceLibraryError("");
+    try {
+      const response = await fetch(`/api/source-library/${entry.id}`, {
+        method: entry.isSubscribed ? "DELETE" : "POST",
+      });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not update this RSS subscription.");
+      setSourceLibrary((current) => current.map((item) => item.id === entry.id
+        ? { ...item, isSubscribed: !entry.isSubscribed }
+        : item));
+      if (entry.isSubscribed) {
+        toast.success(t("RSS source removed from your feeds"));
+      } else {
+        try {
+          const ingestionResponse = await fetch("/api/ingestion/refresh", { method: "POST" });
+          const ingestionPayload = await ingestionResponse.json() as { error?: string; requestedAt?: string };
+          if (!ingestionResponse.ok || !ingestionPayload.requestedAt) {
+            throw new Error(ingestionPayload.error ?? "Could not start RSS ingestion.");
+          }
+          toast.success(t("RSS source added and ingestion started"));
+        } catch (cause) {
+          const ingestionError = cause instanceof Error ? cause.message : "Could not start RSS ingestion.";
+          const message = `${t("RSS source was added, but ingestion could not be started")}: ${ingestionError}`;
+          setSourceLibraryError(message);
+          toast.error(message);
+        }
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Could not update this RSS subscription.";
+      setSourceLibraryError(message);
+      toast.error(message);
+    } finally {
+      setUpdatingLibraryId(null);
+    }
+  };
+
+  const addLibrarySource = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSavingLibrarySource(true);
+    setSourceLibraryError("");
+    try {
+      const response = await fetch("/api/source-library", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...newLibrarySource,
+          publisher: publisherSelection === NEW_PUBLISHER_VALUE ? newPublisherName : publisherSelection.replace(/^existing:/, ""),
+        }),
+      });
+      const payload = await response.json() as { data?: SourceLibraryEntry; error?: string };
+      if (!response.ok || !payload.data) {
+        throw new Error(payload.error ?? "Could not add this RSS source.");
+      }
+      const addedEntry = payload.data;
+      setSourceLibrary((current) => [...current, addedEntry]);
+      setPublisherSelection("");
+      setNewPublisherName("");
+      setNewLibrarySource({ title: "", url: "" });
+      setAddLibraryDialogOpen(false);
+      toast.success(t("RSS source added to shared library"));
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Could not add this RSS source.";
+      setSourceLibraryError(message);
+      toast.error(message);
+    } finally {
+      setSavingLibrarySource(false);
     }
   };
 
@@ -478,9 +618,10 @@ export default function ProjectsPage() {
           </section>
         </aside>
         <section className="min-w-0">
-          <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t("GitHub discovery mode")}>
+          <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t("Discovery modes")}>
             <button type="button" role="tab" aria-selected={view === "search"} onClick={() => setView("search")} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "search" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Github size={15} />{t("Repository search")}</button>
             <button type="button" role="tab" aria-selected={view === "trending"} onClick={() => { setView("trending"); void loadTrending(); }} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "trending" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><Rss size={15} />{t("Trending RSS")}</button>
+            <button type="button" role="tab" aria-selected={view === "library"} onClick={() => { setView("library"); void loadSourceLibrary(); }} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium ${view === "library" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}><BookOpen size={15} />{t("RSS Library")}</button>
           </div>
           {view === "search" ? (
             <>
@@ -489,7 +630,7 @@ export default function ProjectsPage() {
               {message && <p className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700" role="status">{t(message)}</p>}{error && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{t(error)}</p>}
               {loading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : projects.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Github className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">{t("No projects saved yet")}</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{t("Add a GitHub search and sync it to discover repositories. Search the saved projects here after the first sync.")}</p></div> : <div className="grid gap-3 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="flex min-h-40 flex-col rounded-2xl border border-border bg-card p-4 transition-shadow hover:shadow-md"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><a href={project.canonicalUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 font-semibold text-primary hover:underline"><span className="truncate">{project.fullName}</span><ExternalLink size={13} className="shrink-0" /></a><p className="mt-2 line-clamp-2 min-h-10 text-sm text-muted-foreground">{project.description || t("No description provided.")}</p></div></div><div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1"><Star size={13} className="text-amber-500" />{formatCount(project.stars)}</span><span className="inline-flex items-center gap-1"><ArrowDownWideNarrow size={13} />{formatCount(project.forks)} {t("forks")}</span>{project.language && <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" />{project.language}</span>}{project.upstreamUpdatedAt && <span>{t("Updated")} {new Date(project.upstreamUpdatedAt).toLocaleDateString(systemLanguage === "vi" ? "vi-VN" : "en-US")}</span>}</div>{project.topics.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{project.topics.slice(0, 5).map((topic) => <span key={topic} className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] text-primary">{topic}</span>)}</div>}</article>)}</div>}
             </>
-          ) : (
+          ) : view === "trending" ? (
             <>
               <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
                 <div><h2 className="text-xl font-bold">{t("GitHub Trending RSS")}</h2><p className="mt-1 text-sm text-muted-foreground">{t("Browse trending repositories from the daily feeds generated by the linked open-source project.")}</p></div>
@@ -505,6 +646,138 @@ export default function ProjectsPage() {
               {trendingError && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{t(trendingError)}</p>}
               {trendingLoading ? <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-32 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div> : trendingRepositories.length === 0 ? <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Rss className="mx-auto text-muted-foreground" size={30} /><h3 className="mt-3 font-semibold">{t("No trending repositories found")}</h3><p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{t("The selected RSS feed did not contain any valid GitHub repositories. Try another language or period.")}</p></div> : <div className="grid gap-3 md:grid-cols-2">{trendingRepositories.map((repository) => <article key={repository.id} className="rounded-2xl border border-border bg-card p-0 transition-shadow hover:shadow-md"><button type="button" onClick={() => setSelectedTrendingRepository(repository)} aria-label={`${t("View details for")} ${repository.fullName}`} className="flex min-h-36 w-full flex-col p-4 text-left focus-visible:outline-2 focus-visible:outline-primary"><span className="relative mb-3 block aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted/40"><Image src={repository.imageUrl} alt={repository.imageAlt} fill unoptimized sizes="(max-width: 768px) 100vw, 50vw" className="object-contain object-center" onError={(event) => { if (event.currentTarget.src !== repository.ownerAvatarUrl) event.currentTarget.src = repository.ownerAvatarUrl; else event.currentTarget.style.visibility = "hidden"; }} /></span><span className="flex w-full items-start justify-between gap-3"><span className="min-w-0 font-semibold text-primary">{repository.fullName}</span><span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">#{repository.rank}</span></span><span className="mt-2 line-clamp-3 text-sm text-muted-foreground">{repository.description || t("No description provided.")}</span></button></article>)}</div>}
             </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="text-xl font-bold">{t("RSS source library")}</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">{t("Add curated RSS sources to your own feeds. Your subscriptions are private to your account.")}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {canAddLibrarySources && (
+                    <Button type="button" onClick={() => { setSourceLibraryError(""); setAddLibraryDialogOpen(true); }} className="self-start sm:self-auto">
+                      <Plus size={15} className="mr-2" />{t("Add source")}
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" disabled={sourceLibraryLoading} onClick={() => void loadSourceLibrary()} className="self-start sm:self-auto">
+                    {sourceLibraryLoading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <RefreshCw size={15} className="mr-2" />}
+                    {t("Refresh library")}
+                  </Button>
+                </div>
+              </div>
+              <p className="py-3 text-xs text-muted-foreground">{t("Removing a source stops future ingestion. Its saved articles stay in your account.")}</p>
+              {sourceLibraryError && <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{t(sourceLibraryError)}</p>}
+              {sourceLibraryLoading && sourceLibrary.length === 0 ? (
+                <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 3 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-2xl border border-border bg-muted/40" />)}</div>
+              ) : sourceLibrary.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Rss className="mx-auto text-muted-foreground" size={30} /><p className="mt-3 text-sm text-muted-foreground">{t("No sources are available in the library yet.")}</p></div>
+              ) : (
+                <div className="space-y-4 pt-4">
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+                    <div className="relative">
+                      <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        aria-label={t("Search RSS library")}
+                        placeholder={t("Search publishers, feeds, or URLs")}
+                        value={librarySearch}
+                        onChange={(event) => setLibrarySearch(event.target.value)}
+                        className="pl-9"
+                      />
+                    </div>
+                    <select
+                      aria-label={t("Filter by publisher")}
+                      value={libraryPublisherFilter}
+                      onChange={(event) => setLibraryPublisherFilter(event.target.value)}
+                      className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="">{t("All publishers")}</option>
+                      {libraryPublishers.map((publisher) => <option key={publisher} value={publisher}>{publisher}</option>)}
+                    </select>
+                  </div>
+                  {libraryPublisherGroups.length > 0 && (
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setCollapsedLibraryPublishers((current) => {
+                            const next = new Set(current);
+                            for (const publisher of libraryPublishers) {
+                              if (allLibraryPublishersCollapsed) next.delete(publisher);
+                              else next.add(publisher);
+                            }
+                            return next;
+                          });
+                        }}
+                      >
+                        <ChevronDown size={14} className={`mr-1.5 transition-transform ${allLibraryPublishersCollapsed ? "-rotate-90" : "rotate-180"}`} />
+                        {t(allLibraryPublishersCollapsed ? "Expand all publishers" : "Collapse all publishers")}
+                      </Button>
+                    </div>
+                  )}
+                  {libraryPublisherGroups.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground">
+                      {t("No RSS sources match your filters.")}
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {libraryPublisherGroups.map(([publisher, entries], index) => {
+                        const collapsed = collapsedLibraryPublishers.has(publisher);
+                        const groupId = `rss-library-publisher-${index}`;
+                        return (
+                          <section key={publisher} aria-label={publisher}>
+                            <button
+                              type="button"
+                              aria-expanded={!collapsed}
+                              onClick={() => setCollapsedLibraryPublishers((current) => {
+                                const next = new Set(current);
+                                if (next.has(publisher)) next.delete(publisher);
+                                else next.add(publisher);
+                                return next;
+                              })}
+                              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left hover:bg-muted/40"
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <ChevronDown size={15} className={`shrink-0 transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                                <span className="truncate text-sm font-semibold">{publisher}</span>
+                              </span>
+                              <span className="shrink-0 text-xs text-muted-foreground">{entries.length} {t("feeds")}</span>
+                            </button>
+                            {!collapsed && (
+                              <div id={groupId} className="mt-3 grid gap-3 md:grid-cols-2">
+                                {entries.map((entry) => (
+                                  <article key={entry.id} className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-4">
+                                    <div className="min-w-0">
+                                      <h4 className="font-medium">{entry.title}</h4>
+                                      <p className="mt-1 text-xs text-muted-foreground">{t(entry.category)}</p>
+                                      <a href={entry.url} target="_blank" rel="noopener noreferrer" className="mt-1 block break-all text-xs text-muted-foreground hover:text-primary">{entry.url}</a>
+                                    </div>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={entry.isSubscribed ? "outline" : "default"}
+                                      disabled={updatingLibraryId === entry.id}
+                                      onClick={() => void toggleLibrarySubscription(entry)}
+                                      className="self-start"
+                                    >
+                                      {updatingLibraryId === entry.id
+                                        ? <Loader2 size={14} className="mr-1.5 animate-spin" />
+                                        : entry.isSubscribed ? <Trash2 size={14} className="mr-1.5" /> : <Plus size={14} className="mr-1.5" />}
+                                      {t(entry.isSubscribed ? "Remove from my feeds" : "Add to my feeds")}
+                                    </Button>
+                                  </article>
+                                ))}
+                              </div>
+                            )}
+                          </section>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>
@@ -519,6 +792,78 @@ export default function ProjectsPage() {
           onClose={() => setSelectedTrendingRepository(null)}
         />
       )}
+      <Dialog open={addLibraryDialogOpen} onOpenChange={setAddLibraryDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Add RSS source to shared library")}</DialogTitle>
+            <DialogDescription>{t("This source will be shared with all users. You can subscribe to it after adding.")}</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3" onSubmit={(event) => void addLibrarySource(event)}>
+            <label className="block text-xs font-medium">
+              {t("Publisher")}
+              <select
+                className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={publisherSelection}
+                onChange={(event) => setPublisherSelection(event.target.value)}
+                required
+              >
+                <option value="" disabled>{t("Select a publisher")}</option>
+                {libraryPublishers.length > 0 && (
+                  <optgroup label={t("Current publishers")}>
+                    {libraryPublishers.map((publisher) => (
+                      <option key={publisher} value={`existing:${publisher}`}>{publisher}</option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value={NEW_PUBLISHER_VALUE}>{t("Add a new publisher")}</option>
+              </select>
+            </label>
+            {publisherSelection === NEW_PUBLISHER_VALUE && (
+              <label className="block text-xs font-medium">
+                {t("New publisher name")}
+                <Input
+                  className="mt-1"
+                  value={newPublisherName}
+                  onChange={(event) => setNewPublisherName(event.target.value)}
+                  maxLength={100}
+                  required
+                />
+              </label>
+            )}
+            <label className="block text-xs font-medium">
+              {t("Feed title")}
+              <Input
+                className="mt-1"
+                value={newLibrarySource.title}
+                onChange={(event) => setNewLibrarySource((current) => ({ ...current, title: event.target.value }))}
+                maxLength={200}
+                required
+              />
+            </label>
+            <label className="block text-xs font-medium">
+              {t("RSS URL")}
+              <Input
+                className="mt-1"
+                type="url"
+                value={newLibrarySource.url}
+                onChange={(event) => setNewLibrarySource((current) => ({ ...current, url: event.target.value }))}
+                maxLength={2048}
+                required
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">{t("The URL must be a public HTTP or HTTPS address without embedded credentials.")}</p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={savingLibrarySource} onClick={() => setAddLibraryDialogOpen(false)}>
+                {t("Cancel")}
+              </Button>
+              <Button type="submit" disabled={savingLibrarySource}>
+                {savingLibrarySource ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Plus size={14} className="mr-1.5" />}
+                {t("Add source")}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

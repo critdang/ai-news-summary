@@ -28,7 +28,7 @@ The root is the Next.js application root. The main UI routes include `/`,
 ## API groups
 
 - **Authentication/setup:** `/api/auth/*`, `/api/auth/register`, `/api/setup`
-- **Reader data:** `/api/articles/*`, `/api/sources/*`, `/api/categories/*`,
+- **Reader data:** `/api/articles/*`, `/api/sources/*`, `/api/source-library/*`, `/api/categories/*`,
   `/api/preferences`, `/api/runs`, `/api/health`
 - **On-demand work:** `/api/briefing`, `/api/chat`, `/api/ingestion/refresh`,
   `/api/provider-credentials`
@@ -49,7 +49,8 @@ The root is the Next.js application root. The main UI routes include `/`,
   isolation is implemented in server-side application queries.
 - **RSS ingestion:** `scripts/ingest.ts` is used by both the local CLI and
   `/api/cron/ingest`. It reads each user's sources/preferences, fetches feeds
-  with bounded concurrency, canonicalizes and deduplicates URLs, stores
+  with bounded concurrency, reads active user subscriptions only, canonicalizes
+  and deduplicates URLs, stores
   metadata, bounded publisher excerpts, and optional featured-image URLs, and
   refreshes available RSS text, publication dates, images, and GitHub metadata
   for existing articles without replacing user notes, bookmarks, or saved AI
@@ -59,6 +60,12 @@ The root is the Next.js application root. The main UI routes include `/`,
   Sydney Morning Herald, The Age, and 7NEWS under one category; Settings can
   add or organize the bundle immediately. Source setup recognizes canonical
   feed URL variants, and ingestion deduplicates syndicated story URLs.
+- **RSS source library:** `/api/source-library` combines built-in definitions
+  with admin-added `RssLibrarySource` rows and returns subscription status
+  scoped to the authenticated user. Only a current database admin may add a
+  shared entry. `/api/source-library/[id]` activates or deactivates only that
+  user's Source row. Inactive sources are excluded from future ingestion and
+  feed health but their articles remain in the account.
 - **Article content:** `/api/articles/[id]/content` authenticates and scopes
   lookups to the current user, then uses the SSRF-safe scraper for publisher
   content and a bounded list of URL-validated images from the cleaned article
@@ -107,14 +114,18 @@ The primary Prisma models are:
 
 - `User`, `UserPreference`
 - `Category`, `Source`, `Article`
+- `RssLibrarySource` (shared catalog entries added by admins)
 - `IngestionRun`, `FeedHealth`
 - `ConnectorConfig`, `ConnectorSyncRun`
 - `Project`, `ProjectMetricSnapshot`
 
-`Article` is unique by `(sourceId, canonicalUrl)`. Sources, categories,
-preferences, and runs can be scoped to a user; project/connector records have
-explicit user ownership. `Project` has a unique `(connectorConfigId,
-externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
+`Article` is unique by `(sourceId, canonicalUrl)`. `Source.libraryId` links an
+optional user-owned source row to a stable catalog entry ID;
+`Source.isActive` controls ingestion without deleting saved articles. Sources,
+categories, preferences, and runs can be scoped to a user; project/connector
+records have explicit user ownership. `Project` has a unique
+`(connectorConfigId, externalId)` key and snapshots are unique by
+`(projectId, capturedAt)`.
 
 ## Main data flows
 
@@ -142,10 +153,15 @@ externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
    overview, a representative image and GitHub metadata; the summary route
    generates a transient AI summary from that overview and feed description.
    Full setup instructions and code examples remain on GitHub.
-6. **Cleanup:** Vercel Cron invokes `/api/cron/cleanup` at 08:30 UTC. It
+6. **RSS library:** authenticated library request → built-in definitions,
+   admin-added shared catalog rows, and the signed-in user's source rows.
+   Admin additions validate public feed URLs. Subscribe creates or reactivates
+   that user's source; unsubscribe deactivates it without deleting saved
+   articles.
+7. **Cleanup:** Vercel Cron invokes `/api/cron/cleanup` at 08:30 UTC. It
    removes eligible expired rows according to per-user retention preferences,
    excluding bookmarked articles and articles with notes.
-7. **AI chat:** `/chat` sends a bounded conversation to `/api/chat`. General
+8. **AI chat:** `/chat` sends a bounded conversation to `/api/chat`. General
    chat gets recent feed context scoped to the session user; story chat uses
    only its selected, user-owned article. Both call the configured
    Gemini/Groq/mock provider.
@@ -155,6 +171,12 @@ externalId)` key and snapshots are unique by `(projectId, capturedAt)`.
 - RSS fetching uses URL validation and `safeFetchText`, which resolves public
   DNS addresses, pins the connection, revalidates redirects, applies timeouts,
   and caps response size.
+- Library subscriptions are user-scoped; unsubscribing does not remove shared
+  catalog definitions or another user's subscription, and retains saved
+  articles.
+- Shared catalog additions are admin-only and reject private/internal or
+  credential-bearing URLs; actual fetching still uses the SSRF-hardened RSS
+  parser.
 - Chat prompts treat feed titles and article text as untrusted data and limit
   conversation length and retrieved context.
 - The scheduled routes are protected by `CRON_SECRET`; user data APIs use

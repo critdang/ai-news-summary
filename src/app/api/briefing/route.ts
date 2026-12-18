@@ -241,7 +241,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const [preferences, configuredSources] = await Promise.all([
       prisma.userPreference.findUnique({ where: { userId }, select: { language: true, aiProvider: true, aiModel: true, githubEnrichmentEnabled: true } }),
       prisma.source.findMany({
-        where: { userId, ...(categories.length ? { category: { name: { in: categories as string[] } } } : {}) },
+        where: { userId, isActive: true, ...(categories.length ? { category: { name: { in: categories as string[] } } } : {}) },
         include: { category: { select: { name: true } } },
         orderBy: [{ category: { name: "asc" } }, { title: "asc" }],
       }),

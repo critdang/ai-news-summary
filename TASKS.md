@@ -17,6 +17,9 @@ available when this file was written. It is not a production deployment report.
   optional selected-article context; chat transcripts are not persisted.
 - Three-panel reader, keyboard controls, settings, and Vercel Cron routes.
 - Public GitHub repository connector, project discovery, and daily metrics.
+- Curated RSS library in Discover with publisher-grouped feeds and
+  per-user subscribe/unsubscribe controls that preserve saved articles;
+  admins can add validated public feeds to the shared catalog.
 - CI workflow and Jest tests are present.
 
 These features are present in code/docs; this does not assert that every check

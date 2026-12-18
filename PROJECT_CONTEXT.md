@@ -41,7 +41,10 @@ for provenance.
   entry opens a detail modal with a bounded README overview, a centered README
   image (or owner-avatar fallback), prominent stars/forks, GitHub metadata, and
   an on-demand AI summary; neither the entry nor summary is saved. Setup
-  instructions and code examples remain on GitHub.
+  instructions and code examples remain on GitHub. Its RSS Library combines
+  built-in feeds with shared entries added by admins; subscriptions are
+  user-specific, and unsubscribing stops future ingestion while retaining
+  that user's saved articles.
 - Vercel Cron routes run scheduled ingestion and retention cleanup.
 
 ## Technology

@@ -300,6 +300,17 @@ describe("Australian News sources", () => {
 });
 
 describe("scheduled GitHub Blog source", () => {
+  it("only sends active user sources to the ingestion worker", async () => {
+    await runIngestion({ userId: "test-user" });
+
+    expect(mockPrisma.source.findMany).toHaveBeenLastCalledWith({
+      where: { userId: "test-user", isActive: true },
+      include: { category: { select: { name: true } } },
+      orderBy: [{ category: { name: "asc" } }, { title: "asc" }],
+    });
+    expect(mockParseFeed).not.toHaveBeenCalled();
+  });
+
   it("adds and fetches one canonical source during scheduled ingestion", async () => {
     mockPrisma.source.findMany
       .mockResolvedValueOnce([])
