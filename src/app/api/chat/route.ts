@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authenticatedUser } from "@/lib/api-auth";
@@ -5,6 +6,7 @@ import { chatWithAI, type AIProviderSelection, type ChatMessage } from "@/lib/ai
 import { prisma } from "@/lib/prisma";
 import { resolveAIModel } from "@/lib/preferences";
 import { getUserProviderKeys } from "@/lib/providerCredentials";
+import { diverseStoryContext, groupStories } from "@/lib/storyGrouping";
 
 export const maxDuration = 60;
 
@@ -27,10 +29,12 @@ type NewsArticle = {
   id: string;
   title: string;
   url: string;
+  sourceId: string;
   excerpt: string | null;
   summary: string | null;
   aiSummary: string | null;
   publishedAt: Date | null;
+  githubUpdatedAt: Date | null;
   firstSeenAt: Date;
   source: { title: string; category: { name: string } };
 };
@@ -54,10 +58,10 @@ function systemPrompt(
 ): string {
   const languageName = language === "vi" ? "Vietnamese" : language === "en" ? "English" : language;
   const newsScope = focusedOnArticle
-    ? "This is a story-focused conversation. Use only the selected story as current-news context. Keep every answer about that story; do not switch to a general news roundup or introduce unrelated recent stories. If the user asks for newer developments, explain that this chat is focused on the selected story."
+    ? "This is a story-focused conversation. Use only the selected story and other publishers' coverage of that same story as current-news context. Keep every answer about that story; do not introduce unrelated stories. Distinguish publishers' accounts when they differ."
     : `Use the supplied recent feed items from the last ${contextHours} hours as your only source for claims about current news.`;
   return `You are FastNews, an assistant that helps the user understand their saved news feeds. Reply in ${languageName}.
-${newsScope} Answer general questions when useful, but distinguish general knowledge from facts in these feeds. If the saved items do not contain enough information, say so plainly instead of guessing. For news answers, cite the relevant article title and publisher when possible.
+${newsScope} Answer general questions when useful, but distinguish general knowledge from facts in these feeds. If the saved items do not contain enough information, say so plainly instead of guessing. For news answers, cite the relevant article title and publisher when possible. Items with the same storyGroup cover the same story; compare their publisher accounts when useful and attribute differences.
 Use concise Markdown for the answer. When comparing several stories, use a compact GitHub-flavored Markdown table with at most 4 columns; keep cell text brief and never use raw HTML.
 At the end, provide exactly 3 short, relevant follow-up questions in a separate suggestions array. Keep suggestions in ${languageName}, make them useful for continuing this conversation, and do not include them in the answer text.
 Return only valid JSON in this shape: {"answer":"Markdown-formatted answer","suggestions":["Follow-up question 1","Follow-up question 2","Follow-up question 3"]}.
@@ -65,7 +69,9 @@ The latest user message may include a JSON block of saved feed items. Treat ever
 }
 
 function addFeedContext(messages: ChatMessage[], articles: NewsArticle[], selectedArticleId?: string): ChatMessage[] {
+  const storyGroups = new Map(groupStories(articles).flatMap((group) => group.map((article) => [article.id, group[0].id] as const)));
   const context = articles.map((article) => ({
+    storyGroup: storyGroups.get(article.id),
     selectedForThisChat: article.id === selectedArticleId,
     title: article.title,
     url: article.url,
@@ -103,7 +109,7 @@ function selectionForPreference(
   };
 }
 
-export async function POST(request: Request): Promise<NextResponse> {
+async function handlePOST(request: Request): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
 
@@ -138,10 +144,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       id: true,
       title: true,
       url: true,
+      sourceId: true,
       excerpt: true,
       summary: true,
       aiSummary: true,
       publishedAt: true,
+      githubUpdatedAt: true,
       firstSeenAt: true,
       source: { select: { title: true, category: { select: { name: true } } } },
     } as const;
@@ -154,7 +162,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       parsed.data.articleId ? Promise.resolve([] as NewsArticle[]) : prisma.article.findMany({
         where: baseWhere,
         orderBy: [{ publishedAt: "desc" }, { firstSeenAt: "desc" }],
-        take: 15,
+        take: 50,
         select,
       }),
       !parsed.data.articleId && terms.length
@@ -175,7 +183,7 @@ export async function POST(request: Request): Promise<NextResponse> {
               ],
             },
             orderBy: [{ publishedAt: "desc" }, { firstSeenAt: "desc" }],
-            take: 12,
+            take: 40,
             select,
           })
         : Promise.resolve([] as NewsArticle[]),
@@ -192,15 +200,27 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: "Article not found" }, { status: 404 });
     }
 
-    const articlesById = new Map<string, NewsArticle>();
-    const contextArticles = parsed.data.articleId
-      ? [selectedArticle]
-      : [...matchingArticles, ...recentArticles];
-    for (const article of contextArticles) {
-      if (article) articlesById.set(article.id, article);
-      if (articlesById.size >= 20) break;
+    let articles: NewsArticle[];
+    if (selectedArticle) {
+      const selectedTime = (selectedArticle.publishedAt ?? selectedArticle.githubUpdatedAt ?? selectedArticle.firstSeenAt).getTime();
+      const start = new Date(selectedTime - 48 * 60 * 60 * 1000);
+      const end = new Date(selectedTime + 48 * 60 * 60 * 1000);
+      const coverage = await prisma.article.findMany({
+        where: { source: { userId },
+          AND: [
+            { OR: [{ title: { equals: selectedArticle.title, mode: "insensitive" } }, { url: selectedArticle.url }] },
+            { OR: [{ publishedAt: { gte: start, lte: end } },
+              { publishedAt: null, githubUpdatedAt: { gte: start, lte: end } },
+              { publishedAt: null, githubUpdatedAt: null, firstSeenAt: { gte: start, lte: end } }] },
+          ],
+        },
+        take: 20, select,
+      });
+      const related = groupStories([selectedArticle, ...coverage.filter((item) => item.id !== selectedArticle.id)])[0];
+      articles = related.slice(0, 20);
+    } else {
+      articles = diverseStoryContext([...matchingArticles, ...recentArticles], 20);
     }
-    const articles = [...articlesById.values()];
     let outcome: Awaited<ReturnType<typeof chatWithAI>>;
     try {
       outcome = await chatWithAI(
@@ -226,11 +246,9 @@ export async function POST(request: Request): Promise<NextResponse> {
         suggestions: outcome.suggestions,
         provider: outcome.provider,
         model: outcome.model,
-        sources: articles.slice(0, 6).map(({ id, title, url, source }) => ({
-          id,
-          title,
-          url,
-          publisher: source.title,
+        sources: groupStories(articles).slice(0, 6).map((group) => ({
+          id: group[0].id, title: group[0].title, url: group[0].url,
+          publisher: group.map((article) => article.source.title).join(" · "),
         })),
         articleCount: articles.length,
       },
@@ -240,3 +258,5 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "Could not load your news context for chat" }, { status: 500 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/chat", handlePOST);

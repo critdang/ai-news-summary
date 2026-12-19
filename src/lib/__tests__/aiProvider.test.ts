@@ -349,6 +349,25 @@ describe("summarizeArticle — structured output", () => {
 });
 
 describe("summarizeBatch — keyed structured output", () => {
+  it("falls back when a provider returns only part of a batch", async () => {
+    const resultFor = (id: string) => ({ canonicalUrl: `https://example.com/${id}`, summary: "Summary", relevanceScore: 5, relevanceExplanation: "Relevant", tags: [] });
+    const responses = [
+      { candidates: [{ content: { parts: [{ text: JSON.stringify({ results: [resultFor("a")] }) }] } }] },
+      { choices: [{ message: { content: JSON.stringify({ results: [resultFor("a"), resultFor("b")] }) } }] },
+    ];
+    let index = 0;
+    (globalThis.fetch as jest.Mock) = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => responses[index++], headers: new Headers(),
+    } as Response));
+    const articles = ["a", "b"].map((id) => ({
+      canonicalUrl: `https://example.com/${id}`, title: id, publisher: "Example",
+      publishedAt: null, excerpt: null, category: "AI",
+    }));
+    const result = await summarizeBatch(articles, "en");
+    expect(result?.provider).toBe("groq");
+    expect(result?.results).toHaveLength(2);
+  });
+
   it("validates canonical URL keys and returns provider token usage", async () => {
     mockFetch({
       ok: true,

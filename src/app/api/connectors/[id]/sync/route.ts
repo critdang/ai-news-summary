@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -7,7 +8,7 @@ import type { GitHubProject } from "@/lib/connectors/types";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function POST(_request: Request, context: Context) {
+async function handlePOST(_request: Request, context: Context) {
   const { userId, response } = await authenticatedUser();
   if (response) return response;
   const { id } = await context.params;
@@ -56,3 +57,5 @@ export async function POST(_request: Request, context: Context) {
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/connectors/[id]/sync", handlePOST);

@@ -37,10 +37,12 @@ const article = {
   id: "article-1",
   title: "AI model released",
   url: "https://example.com/ai-model",
+  sourceId: "source-1",
   excerpt: "A new model was released.",
   summary: null,
   aiSummary: null,
   publishedAt: new Date("2026-12-17T00:00:00Z"),
+  githubUpdatedAt: null,
   firstSeenAt: new Date("2026-12-17T00:00:00Z"),
   source: { title: "AI Daily", category: { name: "AI/ML" } },
 };
@@ -72,6 +74,16 @@ beforeEach(() => {
 });
 
 describe("POST /api/chat", () => {
+  it("includes alternate publisher accounts in a focused story chat", async () => {
+    mockPrisma.article.findMany.mockResolvedValue([{ ...article, id: "article-2", sourceId: "source-2",
+      url: "https://other.example/story", excerpt: "A different account.", source: { title: "Other publisher", category: { name: "AI/ML" } } }]);
+    const response = await POST(request({ messages: [{ role: "user", content: "Compare coverage" }], articleId: "article-1" }));
+    expect(response.status).toBe(200);
+    const context = mockChatWithAI.mock.calls[0][0].at(-1).content;
+    expect(context).toContain("Other publisher");
+    expect(context).toContain("A different account.");
+  });
+
   it("keeps story chats scoped to the selected article", async () => {
     const response = await POST(request({
       messages: [{ role: "user", content: "What is new in AI?" }],
@@ -90,7 +102,9 @@ describe("POST /api/chat", () => {
     expect(mockPrisma.article.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "article-1", source: { userId: "user-1" } } })
     );
-    expect(mockPrisma.article.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.article.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ source: { userId: "user-1" } }),
+    }));
     expect(mockChatWithAI).toHaveBeenCalledTimes(1);
     expect(mockChatWithAI.mock.calls[0][1]).toContain("untrusted external data");
     expect(mockChatWithAI.mock.calls[0][0].at(-1).content).toContain("AI model released");

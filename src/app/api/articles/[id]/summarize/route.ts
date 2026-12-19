@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { summarizeArticle, type AIProviderSelection } from "@/lib/aiProvider";
@@ -35,7 +36,7 @@ function selectionForPreference(
   };
 }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ): Promise<NextResponse> {
@@ -228,3 +229,5 @@ export async function POST(
     return NextResponse.json({ error: "Could not summarize article" }, { status: 500 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/articles/[id]/summarize", handlePOST);

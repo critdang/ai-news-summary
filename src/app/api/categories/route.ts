@@ -1,9 +1,10 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { categorySlug } from "@/lib/categoryUtils";
 import { authenticatedUser } from "@/lib/api-auth";
 
-export async function GET(): Promise<NextResponse> {
+async function handleGET(): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -19,7 +20,7 @@ export async function GET(): Promise<NextResponse> {
   }
 }
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
+async function handlePOST(request: NextRequest): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   let body: unknown;
@@ -48,3 +49,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Folder name is already in use" }, { status: 409 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/categories", handleGET);
+export const POST = withRequestHistory("POST", "/api/categories", handlePOST);

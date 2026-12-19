@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveAIModel, validatePreferencesInput } from "@/lib/preferences";
@@ -18,7 +19,7 @@ const DEFAULT_PREFERENCES = {
   githubEnrichmentEnabled: true,
 };
 
-export async function GET(): Promise<NextResponse> {
+async function handleGET(): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -63,7 +64,7 @@ export async function GET(): Promise<NextResponse> {
   }
 }
 
-export async function PUT(req: NextRequest): Promise<NextResponse> {
+async function handlePUT(req: NextRequest): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   let body: unknown;
@@ -122,3 +123,6 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Failed to save preferences" }, { status: 500 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/preferences", handleGET);
+export const PUT = withRequestHistory("PUT", "/api/preferences", handlePUT);

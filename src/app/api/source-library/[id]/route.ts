@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -26,7 +27,7 @@ async function findUserSource(userId: string, entryId: string, url: string) {
     ?? sources.find((source) => canonicalizeUrl(source.url) === canonicalizeUrl(url));
 }
 
-export async function POST(_request: Request, context: RouteContext): Promise<NextResponse> {
+async function handlePOST(_request: Request, context: RouteContext): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -83,7 +84,7 @@ export async function POST(_request: Request, context: RouteContext): Promise<Ne
   }
 }
 
-export async function DELETE(_request: Request, context: RouteContext): Promise<NextResponse> {
+async function handleDELETE(_request: Request, context: RouteContext): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -106,3 +107,6 @@ export async function DELETE(_request: Request, context: RouteContext): Promise<
     return NextResponse.json({ error: "Failed to unsubscribe from RSS source" }, { status: 500 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/source-library/[id]", handlePOST);
+export const DELETE = withRequestHistory("DELETE", "/api/source-library/[id]", handleDELETE);

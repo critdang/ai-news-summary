@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -6,7 +7,7 @@ import { encryptProviderKey } from "@/lib/providerCredentials";
 
 const fieldFor = { gemini: "geminiApiKeyEncrypted", groq: "groqApiKeyEncrypted" } as const;
 
-export async function GET(): Promise<NextResponse> {
+async function handleGET(): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   try {
@@ -17,7 +18,7 @@ export async function GET(): Promise<NextResponse> {
   }
 }
 
-export async function PUT(request: NextRequest): Promise<NextResponse> {
+async function handlePUT(request: NextRequest): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   let body: unknown;
@@ -57,3 +58,6 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Could not save provider credential" }, { status: 500 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/provider-credentials", handleGET);
+export const PUT = withRequestHistory("PUT", "/api/provider-credentials", handlePUT);

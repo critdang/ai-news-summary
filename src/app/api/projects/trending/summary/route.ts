@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -30,7 +31,7 @@ function selectionForPreference(
   };
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
 
@@ -88,3 +89,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not prepare repository summarization." }, { status: 500 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/projects/trending/summary", handlePOST);

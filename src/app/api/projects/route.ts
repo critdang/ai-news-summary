@@ -1,8 +1,9 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const { userId, response } = await authenticatedUser();
   if (response) return response;
   const url = new URL(request.url);
@@ -19,3 +20,5 @@ export async function GET(request: Request) {
   const languages = await prisma.project.findMany({ where: { userId, language: { not: null } }, distinct: ["language"], select: { language: true }, orderBy: { language: "asc" } });
   return NextResponse.json({ data: projects, languages: languages.map((item) => item.language).filter(Boolean) });
 }
+
+export const GET = withRequestHistory("GET", "/api/projects", handleGET);

@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 /**
  * src/app/api/articles/[id]/route.ts
  *
@@ -10,7 +11,7 @@ import { authenticatedUser } from "@/lib/api-auth";
 import { parseArticleContentImages } from "@/lib/rss/articleImages";
 import { getGitHubBlogTopics } from "@/lib/githubBlogFeeds";
 
-export async function GET(
+async function handleGET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ): Promise<NextResponse> {
@@ -78,3 +79,5 @@ export async function GET(
     return NextResponse.json({ error: "Failed to fetch article" }, { status: 500 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/articles/[id]", handleGET);

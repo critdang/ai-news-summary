@@ -27,6 +27,15 @@ The root is the Next.js application root. The main UI routes include `/`,
 
 ## API groups
 
+Authenticated application handlers use `src/lib/requestHistory.ts` to save
+method, route template, outcome, status, duration and a short diagnostic message
+in `ApiRequestHistory`. The history endpoint excludes itself. Authentication
+handlers and unauthenticated calls are excluded. Ingestion records each feed and
+the per-user job outcome through `requestHistoryStore.ts`, including scheduled
+runs. Settings → Runs displays the latest 50 entries for the signed-in user.
+History writes are best effort and do not block the underlying operation on
+storage failure. Request bodies, query strings and headers are not stored.
+
 - **Authentication/setup:** `/api/auth/*`, `/api/auth/register`, `/api/setup`
 - **Reader data:** `/api/articles/*`, `/api/sources/*`, `/api/source-library/*`, `/api/categories/*`,
   `/api/preferences`, `/api/runs`, `/api/health`
@@ -50,16 +59,17 @@ The root is the Next.js application root. The main UI routes include `/`,
 - **RSS ingestion:** `scripts/ingest.ts` is used by both the local CLI and
   `/api/cron/ingest`. It reads each user's sources/preferences, fetches feeds
   with bounded concurrency, reads active user subscriptions only, canonicalizes
-  and deduplicates URLs, stores
+  and deduplicates URLs within each source, stores
   metadata, bounded publisher excerpts, and optional featured-image URLs, and
   refreshes available RSS text, publication dates, images, and GitHub metadata
   for existing articles without replacing user notes, bookmarks, or saved AI
   summaries. It records run/feed-health results. Individual feed failures do
-  not stop other feeds. This path does not call AI.
+  not stop other feeds. Aborted feed requests receive one retry, and new run
+  errors include the source name. This path does not call AI.
 - **Australian News sources:** Ingestion ensures each user has SBS News, the
   Sydney Morning Herald, The Age, and 7NEWS under one category; Settings can
   add or organize the bundle immediately. Source setup recognizes canonical
-  feed URL variants, and ingestion deduplicates syndicated story URLs.
+  feed URL variants. Syndicated articles remain separate per source.
 - **RSS source library:** `/api/source-library` combines built-in definitions
   with admin-added `RssLibrarySource` rows and returns subscription status
   scoped to the authenticated user. Only a current database admin may add a
@@ -96,8 +106,9 @@ The root is the Next.js application root. The main UI routes include `/`,
   The briefing API performs bounded on-demand work.
   `/api/chat` accepts a bounded
   conversation, retrieves up to 20 relevant user-owned articles from the last
-  seven days (or 24 hours for questions about daily news). When a story is
-  selected, chat context and answers are scoped to that story. Chat transcripts
+  seven days (or 24 hours for questions about daily news). It reserves room for
+  alternate publisher accounts. Story-focused chat includes matching coverage
+  of the selected story. Chat transcripts
   are held in page memory only and are not persisted. Providers return a
   validated Markdown answer with three follow-up questions; Markdown is
   sanitized before display, and suggestions submit through the same chat flow.
@@ -130,6 +141,14 @@ records have explicit user ownership. `Project` has a unique
 ## Main data flows
 
 1. **Reader:** browser UI → authenticated Next.js API → Prisma → PostgreSQL.
+   `storyGrouping.ts` groups matching URLs or normalized headlines within
+   48 hours across publishers before pagination. Each publisher retains its
+   own article, bookmark and notes. Briefings use the same grouping.
+   Publication sorting places undated articles after dated articles, with
+   GitHub update and received dates used to order undated entries. Mobile
+   category filters expand on demand alongside search and sorting. Bookmark
+   filters and labeled paging controls remain visible. Summary status filtering
+   remains available through the articles API.
    Article, source, category, preference, bookmark, health, and run APIs are
    under `src/app/api/`.
 2. **Scheduled RSS:** Vercel Cron invokes `/api/cron/ingest` at 07:00 UTC. The
@@ -141,9 +160,11 @@ records have explicit user ownership. `Project` has a unique
    the session user, calls the configured provider, validates the response,
    then stores summary, relevance, tags, and processing state.
 4. **Briefing:** `/api/briefing` accepts bounded time/category selections or a
-   URL. It refreshes selected feeds, queries every matching article (using RSS
+   URL. The UI uses saved articles by default and can optionally refresh selected
+   feeds first. It queries matching active-feed articles (using RSS
    publication, GitHub update, or first-received dates), summarizes them in
-   bounded AI batches, and returns results. Briefing history is not persisted.
+   bounded AI batches of up to five, and returns results. Incomplete batch
+   responses trigger provider fallback. Briefing history is not persisted.
 5. **GitHub Projects:** authenticated connector sync → fixed GitHub REST
    Search API host → normalized public repository metadata → user-owned
    `Project` and UTC-dated metric snapshot records. `GITHUB_TOKEN` is optional

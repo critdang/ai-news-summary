@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { fetchGitHubRepositoryMetadata } from "@/lib/githubRssEnrichment";
@@ -10,7 +11,7 @@ import {
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const { response } = await authenticatedUser();
   if (response) return response;
 
@@ -52,3 +53,5 @@ export async function GET(request: Request) {
     );
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/projects/trending/repository", handleGET);

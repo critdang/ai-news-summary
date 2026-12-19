@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isValidSourceArticleLimit } from "@/lib/sourceLimits";
@@ -5,7 +6,7 @@ import { authenticatedUser } from "@/lib/api-auth";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function PATCH(req: NextRequest, context: RouteContext): Promise<NextResponse> {
+async function handlePATCH(req: NextRequest, context: RouteContext): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   let body: unknown;
@@ -71,3 +72,5 @@ export async function PATCH(req: NextRequest, context: RouteContext): Promise<Ne
     return NextResponse.json({ error: "Failed to update source limit" }, { status: 500 });
   }
 }
+
+export const PATCH = withRequestHistory("PATCH", "/api/sources/[id]", handlePATCH);

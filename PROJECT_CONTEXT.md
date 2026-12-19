@@ -14,9 +14,12 @@ for provenance.
   categories, preferences, and ingestion history.
 - RSS/Atom source management, a three-panel article reader, search/filtering,
   bookmarks/notes, keyboard navigation, feed health, and run diagnostics.
+- Settings → Runs also shows recent authenticated API outcomes and per-feed
+  ingestion diagnostics. See `ARCHITECTURE.md` for coverage.
 - Ingestion adds SBS News, the Sydney Morning Herald, The Age, and 7NEWS under
   an Australian News category; Settings can add or organize the bundle sooner.
-  Matching article URLs across these feeds are deduplicated by ingestion.
+  Each feed retains its own article records. The reader groups matching
+  headlines or URLs and shows the contributing publishers together.
 - RSS ingestion stores article metadata, publisher excerpts, and an optional
   featured-image URL; the reader presents image-led cards and automatically
   fetches readable publisher text when an article has a missing or short RSS preview.
@@ -26,8 +29,9 @@ for provenance.
   overview is stored with its validated relevant publisher images when
   available. Either result can be explicitly regenerated, and the detailed
   overview does not replace the concise explanation. Daily
-  Briefing is generated on request for all saved-feed articles matching the
-  selected time/category range (or a submitted article URL), and is not archived.
+  Briefing is generated on request for saved-feed articles matching the selected
+  time/category range, with an optional feed refresh (or a submitted article URL).
+  Briefings are not archived.
 - Settings for a separate system language (English by default) for the UI and AI
   chat, summary language, AI provider/model and credentials, retention,
   ingestion frequency/budget, and GitHub RSS enrichment.

@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 /**
  * src/app/api/articles/route.ts
  *
@@ -8,6 +9,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { authenticatedUser } from "@/lib/api-auth";
 import {
@@ -16,11 +18,12 @@ import {
   isGitHubBlogFeedUrl,
 } from "@/lib/githubBlogFeeds";
 import { parseArticleContentImages } from "@/lib/rss/articleImages";
+import { groupStories } from "@/lib/storyGrouping";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+async function handleGET(req: NextRequest): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -107,27 +110,38 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const sortField = allowedSorts.includes(sort) ? sort : "publishedAt";
     const sortOrder = order === "asc" ? "asc" : "desc";
 
-    const [articles, total] = await Promise.all([
-      prisma.article.findMany({
-        where,
-        include: {
-          source: {
-            select: {
-              id: true,
-              title: true,
-              url: true,
-              category: { select: { name: true, color: true } },
-            },
-          },
-        },
-        orderBy: { [sortField]: sortOrder },
-        skip,
-        take: limit,
-      }),
-      prisma.article.count({ where }),
-    ]);
+    const orderBy: Prisma.ArticleOrderByWithRelationInput[] = sortField === "publishedAt"
+          ? [
+              { publishedAt: { sort: sortOrder, nulls: "last" } },
+              { githubUpdatedAt: { sort: sortOrder, nulls: "last" } },
+              { firstSeenAt: sortOrder },
+              { id: sortOrder },
+            ]
+          : [{ [sortField]: sortOrder }, { id: sortOrder }];
 
-    const formatted = articles.map((a) => ({
+    // Group before pagination so a story cannot reappear on the next page.
+    const identities = await prisma.article.findMany({
+      where, orderBy,
+      select: { id: true, title: true, url: true, sourceId: true, publishedAt: true,
+        githubUpdatedAt: true, firstSeenAt: true, bookmarked: true,
+        source: { select: { id: true, title: true } } },
+    });
+    const groups = groupStories(identities);
+    const pageGroups = groups.slice(skip, skip + limit);
+    const representatives = pageGroups.map((group) => group.find((item) => item.bookmarked) ?? group[0]);
+    const articles = representatives.length ? await prisma.article.findMany({
+      where: { id: { in: representatives.map((item) => item.id) }, source: { userId } },
+      include: { source: { select: { id: true, title: true, url: true, category: { select: { name: true, color: true } } } } },
+    }) : [];
+    const articleById = new Map(articles.map((article) => [article.id, article]));
+    const groupById = new Map(representatives.map((article, index) => [article.id, pageGroups[index]]));
+    const total = groups.length;
+
+    const formatted = representatives.flatMap((representative) => {
+      const a = articleById.get(representative.id);
+      if (!a) return [];
+      const group = groupById.get(a.id) ?? [];
+      return [{
       id: a.id,
       title: a.title,
       url: a.url,
@@ -156,7 +170,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       githubBlogTopics: getGitHubBlogTopics(a.url),
       createdAt: a.createdAt,
       updatedAt: a.updatedAt,
-    }));
+      relatedSources: group.length > 1 ? group.map((item) => ({ id: item.id, title: item.source.title, url: item.url })) : [],
+      }];
+    });
 
     return NextResponse.json({
       data: formatted,
@@ -175,3 +191,5 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     );
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/articles", handleGET);

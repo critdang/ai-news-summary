@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 /**
  * src/app/api/sources/route.ts
  *
@@ -12,7 +13,7 @@ import { categorySlug } from "@/lib/categoryUtils";
 import { authenticatedUser } from "@/lib/api-auth";
 import { GITHUB_BLOG_FEED, isGitHubBlogFeedUrl } from "@/lib/githubBlogFeeds";
 
-export async function GET(): Promise<NextResponse> {
+async function handleGET(): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -39,7 +40,7 @@ export async function GET(): Promise<NextResponse> {
   }
 }
 
-export async function POST(req: NextRequest): Promise<NextResponse> {
+async function handlePOST(req: NextRequest): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -117,3 +118,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/sources", handleGET);
+export const POST = withRequestHistory("POST", "/api/sources", handlePOST);
