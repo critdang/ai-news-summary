@@ -1,8 +1,9 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(): Promise<NextResponse> {
+async function handleGET(): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
 
@@ -18,3 +19,5 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({ error: "Failed to fetch system language" }, { status: 500 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/preferences/system-language", handleGET);

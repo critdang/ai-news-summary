@@ -302,7 +302,7 @@ class GeminiProvider implements AIProvider {
     if (!this.apiKey) throw new Error("GEMINI_API_KEY not set");
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent`;
     const body = {
-      contents: [{ role: "user", parts: [{ text: buildBatchPrompt(articles, language) }] }],
+      contents: [{ role: "user", parts: [{ text: buildBatchSystemPrompt(language) + "\n\n" + buildBatchPrompt(articles, language) }] }],
       generationConfig: {
         temperature: 0.2,
         maxOutputTokens: Math.min(8192, 400 + articles.length * 500),
@@ -738,6 +738,7 @@ export async function summarizeBatch(
         if (seen.has(result.canonicalUrl)) throw new Error("Batch output contains a duplicate article key");
         seen.add(result.canonicalUrl);
       }
+      if (seen.size !== expected.size) throw new Error("Batch output is missing article results");
       return {
         ...response,
         provider: provider.name,

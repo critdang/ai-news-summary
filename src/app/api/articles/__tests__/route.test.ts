@@ -97,3 +97,29 @@ it("rejects unknown GitHub Blog topic filters", async () => {
   expect(response.status).toBe(400);
   expect(mockPrisma.article.findMany).not.toHaveBeenCalled();
 });
+
+it("groups publisher copies before pagination and returns both source links", async () => {
+  const date = new Date("2026-12-19T00:00:00Z");
+  const a = { id: "a", sourceId: "age", title: "A major news story today", url: "https://age.example/story", publishedAt: date, firstSeenAt: date, bookmarked: false, source: { id: "age", title: "The Age", category: { name: "News", color: null } }, tags: [], githubTopics: [] };
+  const b = { ...a, id: "b", sourceId: "smh", url: "https://smh.example/story", source: { ...a.source, id: "smh", title: "Sydney Morning Herald" } };
+  const c = { ...a, id: "c", title: "An entirely different story", url: "https://age.example/other" };
+  mockPrisma.article.findMany.mockResolvedValueOnce([a, b, c]).mockResolvedValueOnce([a]);
+  const response = await GET(new NextRequest("http://localhost/api/articles?limit=1"));
+  const body = await response.json();
+  expect(body.pagination.total).toBe(2);
+  expect(body.data).toHaveLength(1);
+  expect(body.data[0].relatedSources.map((source: { title: string }) => source.title)).toEqual(["The Age", "Sydney Morning Herald"]);
+});
+
+it.each(["asc", "desc"])("sorts published dates %s with undated articles last", async (order) => {
+  const response = await GET(new NextRequest(`http://localhost/api/articles?sort=publishedAt&order=${order}`));
+  expect(response.status).toBe(200);
+  expect(mockPrisma.article.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    orderBy: [
+      { publishedAt: { sort: order, nulls: "last" } },
+      { githubUpdatedAt: { sort: order, nulls: "last" } },
+      { firstSeenAt: order },
+      { id: order },
+    ],
+  }));
+});

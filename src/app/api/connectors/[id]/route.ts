@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -5,7 +6,7 @@ import { githubConfigSchema } from "@/lib/connectors/github";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function PATCH(request: Request, context: Context) {
+async function handlePATCH(request: Request, context: Context) {
   const { userId, response } = await authenticatedUser();
   if (response) return response;
   const { id } = await context.params;
@@ -28,10 +29,13 @@ export async function PATCH(request: Request, context: Context) {
   return NextResponse.json({ data: connector });
 }
 
-export async function DELETE(_request: Request, context: Context) {
+async function handleDELETE(_request: Request, context: Context) {
   const { userId, response } = await authenticatedUser();
   if (response) return response;
   const { id } = await context.params;
   const result = await prisma.connectorConfig.deleteMany({ where: { id, userId } });
   return result.count ? NextResponse.json({ ok: true }) : NextResponse.json({ error: "Connector not found." }, { status: 404 });
 }
+
+export const PATCH = withRequestHistory("PATCH", "/api/connectors/[id]", handlePATCH);
+export const DELETE = withRequestHistory("DELETE", "/api/connectors/[id]", handleDELETE);

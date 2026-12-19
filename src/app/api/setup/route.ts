@@ -1,9 +1,10 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { hash } from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { validateCredentials } from "@/lib/authValidation";
 
-export async function GET() {
+async function handleGET() {
   try {
     const count = await prisma.user.count();
     return NextResponse.json({ data: { needsSetup: count === 0 } });
@@ -12,7 +13,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   let body: unknown;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
   const validation = validateCredentials(body as Record<string, unknown>);
@@ -37,3 +38,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Setup failed" }, { status: 500 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/setup", handleGET);
+export const POST = withRequestHistory("POST", "/api/setup", handlePOST);

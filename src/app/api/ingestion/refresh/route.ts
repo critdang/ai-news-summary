@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { after, NextRequest, NextResponse } from "next/server";
 import { runIngestion } from "../../../../../scripts/ingest";
 import { authenticatedUser } from "@/lib/api-auth";
@@ -16,7 +17,7 @@ function originIsSameSite(request: NextRequest): boolean {
   }
 }
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
+async function handlePOST(request: NextRequest): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   if (!originIsSameSite(request)) {
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   });
 }
 
-export async function GET(request: NextRequest): Promise<NextResponse> {
+async function handleGET(request: NextRequest): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   const since = request.nextUrl.searchParams.get("since");
@@ -68,3 +69,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     error: run.errorMessage,
   });
 }
+
+export const POST = withRequestHistory("POST", "/api/ingestion/refresh", handlePOST);
+export const GET = withRequestHistory("GET", "/api/ingestion/refresh", handleGET);

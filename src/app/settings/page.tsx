@@ -34,7 +34,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { allocateSourceArticleLimits } from "@/lib/sourceLimits";
 import { AI_MODELS } from "@/lib/preferences";
@@ -78,6 +77,17 @@ type Run = {
   errorCount: number;
   errorMessage: string | null;
   sourcesProcessed: number;
+};
+
+type RequestHistoryItem = {
+  id: string;
+  method: string;
+  route: string;
+  outcome: "success" | "partial" | "failed" | "skipped";
+  statusCode: number | null;
+  durationMs: number;
+  message: string | null;
+  createdAt: string;
 };
 
 type Preferences = {
@@ -140,6 +150,8 @@ export default function SettingsPage() {
   const [savingFolderId, setSavingFolderId] = useState<string | null>(null);
   const [folderDrafts, setFolderDrafts] = useState<Record<string, { name: string; color: string }>>({});
   const [runs, setRuns] = useState<Run[]>([]);
+  const [requestHistory, setRequestHistory] = useState<RequestHistoryItem[]>([]);
+  const [historyError, setHistoryError] = useState(false);
   const [lastSuccessfulUpdate, setLastSuccessfulUpdate] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preferences, setPreferences] = useState<Preferences>({
@@ -241,6 +253,18 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const fetchRequestHistory = useCallback(async () => {
+    try {
+      const response = await fetch("/api/request-history", { cache: "no-store" });
+      if (!response.ok) throw new Error("History unavailable");
+      const body = await response.json();
+      setRequestHistory(body.data);
+      setHistoryError(false);
+    } catch {
+      setHistoryError(true);
+    }
+  }, []);
+
   const fetchPreferences = useCallback(async (): Promise<Preferences | null> => {
     try {
       const res = await fetch("/api/preferences", { cache: "no-store" });
@@ -275,8 +299,8 @@ export default function SettingsPage() {
     // Data fetching on mount triggers state updates via the fetch helpers;
     // this is the standard React data-fetching pattern.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    Promise.all([fetchSources(), fetchRuns(), fetchPreferences(), fetchFolders()]).finally(() => setInitialLoading(false));
-  }, [fetchSources, fetchRuns, fetchPreferences, fetchFolders]);
+    Promise.all([fetchSources(), fetchRuns(), fetchRequestHistory(), fetchPreferences(), fetchFolders()]).finally(() => setInitialLoading(false));
+  }, [fetchSources, fetchRuns, fetchRequestHistory, fetchPreferences, fetchFolders]);
 
   const handleCreateFolder = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -693,7 +717,7 @@ export default function SettingsPage() {
                 ))}
               </div>
             </nav>
-            <ScrollArea className="h-full p-4">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-8">
             <TabsContent value="sources">
               <div className="space-y-4">
                 <ConnectorSourceManager />
@@ -1056,6 +1080,21 @@ export default function SettingsPage() {
                     </div>
                   </CardContent>
                 </Card>
+                <Card>
+                  <CardHeader className="flex flex-row items-center justify-between gap-2">
+                    <div><CardTitle className="text-sm">{t("API request history")}</CardTitle><p className="mt-1 text-xs text-muted-foreground">{t("Recent request and scheduled job outcomes")}</p></div>
+                    <Button variant="outline" size="sm" onClick={() => void fetchRequestHistory()}><RefreshCw size={14} />{t("Refresh")}</Button>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {historyError ? <p role="alert" className="text-xs text-destructive">{t("Could not load API request history")}</p> : requestHistory.length === 0 ? <p className="text-xs text-muted-foreground">{t("No API requests recorded yet.")}</p> : requestHistory.map((entry) => (
+                      <div key={entry.id} className="border-t border-border py-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary" className={statusColor(entry.outcome === "success" ? "completed" : entry.outcome)}>{t(entry.outcome)}</Badge><span className="break-all font-medium">{entry.method} {entry.route}</span></div>
+                        <p className="mt-1 text-muted-foreground">{formatRelative(new Date(entry.createdAt), preferences.systemLanguage)} · {entry.durationMs} ms{entry.statusCode ? ` · HTTP ${entry.statusCode}` : ""}</p>
+                        {entry.message && <p className="mt-1 break-words text-destructive">{entry.message}</p>}
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
               </div>
             </TabsContent>
             <TabsContent value="ai">
@@ -1262,7 +1301,7 @@ export default function SettingsPage() {
                 </CardContent>
               </Card>
             </TabsContent>
-            </ScrollArea>
+            </div>
           </main>
         </Tabs>
       </div>

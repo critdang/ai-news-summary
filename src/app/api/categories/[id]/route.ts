@@ -1,9 +1,10 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { categorySlug } from "@/lib/categoryUtils";
 import { authenticatedUser } from "@/lib/api-auth";
 
-export async function PATCH(
+async function handlePATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
@@ -37,3 +38,5 @@ export async function PATCH(
     return NextResponse.json({ error: "Folder was not found or its name is already in use" }, { status: 409 });
   }
 }
+
+export const PATCH = withRequestHistory("PATCH", "/api/categories/[id]", handlePATCH);

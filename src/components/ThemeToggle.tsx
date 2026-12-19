@@ -40,13 +40,12 @@ export function ThemeToggle({
     return (
       <button
         onClick={() => setTheme(isDark ? "light" : "dark")}
-        className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 text-xs hover:bg-muted transition-colors"
+        className="flex size-9 items-center justify-center rounded-lg border border-border bg-background text-xs transition-colors hover:bg-muted sm:size-10"
         title={t(isDark ? "Switch to light theme" : "Switch to dark theme")}
         aria-label={t(isDark ? "Switch to light theme" : "Switch to dark theme")}
         aria-pressed={isDark}
       >
         {isDark ? <Sun size={14} /> : <Moon size={14} />}
-        <span className="hidden sm:inline">{t("Theme")}</span>
       </button>
     );
   }

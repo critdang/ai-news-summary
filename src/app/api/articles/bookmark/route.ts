@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 /**
  * src/app/api/articles/bookmark/route.ts
  *
@@ -9,7 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedUser } from "@/lib/api-auth";
 
-export async function POST(req: NextRequest): Promise<NextResponse> {
+async function handlePOST(req: NextRequest): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -37,3 +38,5 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Failed to toggle bookmark" }, { status: 500 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/articles/bookmark", handlePOST);

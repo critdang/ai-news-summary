@@ -149,11 +149,28 @@ model User {
   categories    Category[]
   sources       Source[]
   runs          IngestionRun[]
+  apiRequests   ApiRequestHistory[]
   preference    UserPreference?
   connectors    ConnectorConfig[]
   projects      Project[]
   connectorRuns ConnectorSyncRun[]
   rssLibraryEntries RssLibrarySource[]
+}
+
+model ApiRequestHistory {
+  id         String   @id @default(cuid())
+  userId     String
+  method     String
+  route      String
+  outcome    String
+  statusCode Int?
+  durationMs Int
+  message    String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 model RssLibrarySource {

@@ -27,6 +27,9 @@ passes or that the production deployment is configured.
 
 ## Outstanding / not implemented
 
+- API request history currently has no automatic retention policy. Review
+  storage growth before enabling a cleanup policy.
+
 - GitHub releases, generic JSON/REST connectors, private repositories, and
   scheduled project sync are explicitly not implemented.
 - Daily Briefing output is on demand and has no persisted briefing history.

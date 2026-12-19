@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextResponse } from "next/server";
 import { authenticatedUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -5,7 +6,7 @@ import { githubConfigSchema } from "@/lib/connectors/github";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+async function handleGET() {
   const { userId, response } = await authenticatedUser();
   if (response) return response;
   const connectors = await prisma.connectorConfig.findMany({
@@ -16,7 +17,7 @@ export async function GET() {
   return NextResponse.json({ data: connectors.map(({ config, runs, ...connector }) => ({ ...connector, config, lastRun: runs[0] ?? null })) });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const { userId, response } = await authenticatedUser();
   if (response) return response;
   const body = await request.json().catch(() => null);
@@ -28,3 +29,6 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ data: connector }, { status: 201 });
 }
+
+export const GET = withRequestHistory("GET", "/api/connectors", handleGET);
+export const POST = withRequestHistory("POST", "/api/connectors", handlePOST);

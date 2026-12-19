@@ -7,6 +7,12 @@ project owner before introducing an incompatible design.
 
 ## Current decisions
 
+### Store operational request history with Prisma
+
+Use the existing PostgreSQL database and a shared history module. This avoids
+introducing a separate logging service. History is best effort and excludes
+request payloads. See `ARCHITECTURE.md` for coverage.
+
 ### Next.js App Router with server-side APIs
 
 - **Choice:** Next.js 16 App Router for UI and API routes, with server-side
@@ -122,7 +128,7 @@ project owner before introducing an incompatible design.
 
 - **Choice:** General `/chat` answers from up to 20 relevant user-owned feed
   articles within seven days (or 24 hours for daily-news questions). When
-  launched for a story, chat uses only that selected article.
+  launched for a story, chat uses that article and matching publisher coverage.
   Conversation state stays in the page and is not stored in PostgreSQL.
 - **Evidence:** `/api/chat`, `src/app/chat/`, and the Prisma schema.
 - **Why:** Reuse the configured AI providers and saved feed data without

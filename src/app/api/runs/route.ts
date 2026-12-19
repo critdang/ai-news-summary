@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 /**
  * src/app/api/runs/route.ts
  *
@@ -8,7 +9,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedUser } from "@/lib/api-auth";
 
-export async function GET(): Promise<NextResponse> {
+async function handleGET(): Promise<NextResponse> {
   try {
     const { userId, response } = await authenticatedUser();
     if (!userId) return response!;
@@ -44,3 +45,5 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({ error: "Failed to fetch runs" }, { status: 500 });
   }
 }
+
+export const GET = withRequestHistory("GET", "/api/runs", handleGET);

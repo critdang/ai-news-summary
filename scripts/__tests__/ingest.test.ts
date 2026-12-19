@@ -21,6 +21,7 @@ import { GITHUB_BLOG_FEED } from "@/lib/githubBlogFeeds";
 // Mock Prisma so no real database is touched.
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    apiRequestHistory: { create: jest.fn().mockResolvedValue({}) },
     source: { create: jest.fn(), update: jest.fn(), findMany: jest.fn(), upsert: jest.fn() },
     article: { findMany: jest.fn(), create: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
     category: { findUnique: jest.fn(), create: jest.fn(), upsert: jest.fn() },
@@ -70,6 +71,7 @@ import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/gi
 import { AUSTRALIAN_NEWS_CATEGORY, AUSTRALIAN_NEWS_FEEDS } from "@/lib/australianNewsFeeds";
 
 const mockPrisma = prisma as unknown as {
+  apiRequestHistory: { create: jest.Mock };
   source: { create: jest.Mock; update: jest.Mock; findMany: jest.Mock; upsert: jest.Mock };
   article: { findMany: jest.Mock; create: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock };
   category: { findUnique: jest.Mock; create: jest.Mock; upsert: jest.Mock };
@@ -147,6 +149,16 @@ describe("markStaleIngestionRuns", () => {
 
 describe("fetchSourceCandidates — normalization", () => {
   const source = { id: "src_1", url: "https://example.com/feed.xml", title: "Example", category: "AI" };
+
+  it("retries an aborted feed once and records recovery", async () => {
+    const aborted = new Error("This operation was aborted");
+    aborted.name = "AbortError";
+    mockParseFeed.mockRejectedValueOnce(aborted).mockResolvedValueOnce(mockParsedFeed);
+    const result = await fetchSourceCandidates(source, 10);
+    expect(mockParseFeed).toHaveBeenCalledTimes(2);
+    expect(result.error).toBeUndefined();
+    expect(result.candidates).toHaveLength(1);
+  });
 
   it("returns normalized candidates without making AI or article writes", async () => {
     const result = await fetchSourceCandidates(source, 10);
@@ -300,6 +312,36 @@ describe("Australian News sources", () => {
 });
 
 describe("scheduled GitHub Blog source", () => {
+  it("stores the same URL separately for each publisher feed", async () => {
+    mockPrisma.source.findMany.mockResolvedValue([
+      { id: "age", title: "The Age", url: "https://age.example/feed", maxArticlesPerRun: null, category: { name: "News" } },
+      { id: "smh", title: "SMH", url: "https://smh.example/feed", maxArticlesPerRun: null, category: { name: "News" } },
+    ]);
+    await runIngestion({ scheduled: false, userId: "test-user" });
+    const rows = mockPrisma.article.createMany.mock.calls[0][0].data;
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row: { sourceId: string }) => row.sourceId).sort()).toEqual(["age", "smh"]);
+    expect(rows[0].canonicalUrl).toBe(rows[1].canonicalUrl);
+  });
+
+  it("includes the failing source name in run history", async () => {
+    mockPrisma.source.findMany.mockResolvedValue([{
+      id: "src_example", title: "Example Feed", url: "https://example.com/feed.xml",
+      maxArticlesPerRun: null, category: { name: "AI" },
+    }]);
+    mockParseFeed.mockRejectedValue(new Error("Feed unavailable"));
+    await runIngestion({ scheduled: false, userId: "test-user" });
+    expect(mockPrisma.ingestionRun.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed", errorMessage: "Example Feed: Feed unavailable" }),
+    }));
+    expect(mockPrisma.apiRequestHistory.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      method: "FEED", outcome: "failed", message: "Example Feed: Feed unavailable",
+    }) });
+    expect(mockPrisma.apiRequestHistory.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      method: "JOB", outcome: "failed", route: "/api/ingestion/refresh",
+    }) });
+  });
+
   it("only sends active user sources to the ingestion worker", async () => {
     await runIngestion({ userId: "test-user" });
 
@@ -378,12 +420,12 @@ describe("scheduled GitHub Blog source", () => {
           publishedAt,
         }],
       });
-      mockPrisma.article.findMany.mockResolvedValue([{ canonicalUrl: canonicalizeUrl(url) }]);
+      mockPrisma.article.findMany.mockResolvedValue([{ canonicalUrl: canonicalizeUrl(url), sourceId: "src_trending" }]);
 
       await runIngestion({ scheduled: false, userId: "test-user" });
 
       expect(mockPrisma.article.updateMany).toHaveBeenCalledWith({
-        where: { canonicalUrl: canonicalizeUrl(url), source: { userId: "test-user" } },
+        where: { canonicalUrl: canonicalizeUrl(url), sourceId: "src_trending", source: { userId: "test-user" } },
         data: {
           excerpt,
           summary: "Open-source AI video editor for agents.",

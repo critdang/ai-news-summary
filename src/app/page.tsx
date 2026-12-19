@@ -41,6 +41,10 @@ import {
   Compass,
   ChevronDown,
   Bot,
+  SlidersHorizontal,
+  ArrowUpDown,
+  List,
+  BookmarkMinus,
 } from "lucide-react";
 import { cn, formatPublishedDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -48,7 +52,6 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useKeyboardShortcuts } from "@/lib/hooks/useKeyboardShortcuts";
 import { nextArticleIndex } from "@/lib/readerNavigation";
@@ -91,6 +94,7 @@ type Article = {
   githubUpdatedAt: Date | string | null;
   firstSeenAt: Date | string;
   source: { id: string; title: string; url: string; category: string; categoryColor: string | null } | null;
+  relatedSources?: Array<{ id: string; title: string; url: string }>;
   tags: string[];
   bookmarked: boolean;
   bookmarkNote: string | null;
@@ -302,6 +306,9 @@ function ArticleReaderPanel({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Rss size={13} />{article.source?.title || t("Unknown source")}</p>
+              {article.relatedSources && article.relatedSources.length > 1 && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {article.relatedSources.map((source) => <a key={source.id} href={source.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">{source.title}</a>)}
+              </div>}
               <h1 className="mt-2 text-xl font-bold leading-tight tracking-tight sm:text-2xl">{article.title}</h1>
             </div>
             <Badge variant="secondary" className="shrink-0 gap-1"><BookOpen size={11} />{t("Reading")}</Badge>
@@ -535,6 +542,7 @@ const ArticleItem = memo(function ArticleItem({
       id={`article-${article.id}`}
       onClick={() => onSelect(article)}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onSelect(article);
@@ -594,7 +602,11 @@ const ArticleItem = memo(function ArticleItem({
           </div>
         )}
         <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[10px] text-muted-foreground">
-          <span className="min-w-0 truncate font-medium">{article.source?.title || t("Unknown source")}</span>
+          {article.relatedSources && article.relatedSources.length > 1 ? (
+            <div className="flex min-w-0 flex-wrap gap-x-2 gap-y-1 font-medium">
+              {article.relatedSources.map((source, index) => <span key={source.id}>{index > 0 && "· "}<a href={source.url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="hover:text-primary hover:underline">{source.title}</a></span>)}
+            </div>
+          ) : <span className="min-w-0 truncate font-medium">{article.source?.title || t("Unknown source")}</span>}
           {dateInfo.label !== "Received" && <span className="hidden shrink-0 sm:inline" title={`${t("Received")} ${formatDateTime(article.firstSeenAt)}`}>{t("Received")} {formatDate(article.firstSeenAt)}</span>}
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -646,7 +658,7 @@ export default function ReaderPage() {
   const [sourceFilterId, setSourceFilterId] = useState("");
   const [githubTopicFilter, setGitHubTopicFilter] = useState("");
   const [bookmarkFilter, setBookmarkFilter] = useState("all"); // all | bookmarked | unbookmarked
-  const [statusFilter, setStatusFilter] = useState("");
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [sort, setSort] = useState("publishedAt:desc");
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -750,7 +762,6 @@ export default function ReaderPage() {
         if (githubTopicFilter) params.set("githubTopic", githubTopicFilter);
         if (bookmarkFilter === "bookmarked") params.set("bookmarked", "1");
         else if (bookmarkFilter === "unbookmarked") params.set("bookmarked", "0");
-        if (statusFilter) params.set("status", statusFilter);
         const [sortField, sortOrder] = sort.split(":");
         params.set("sort", sortField);
         params.set("order", sortOrder);
@@ -769,7 +780,7 @@ export default function ReaderPage() {
         if (requestIdRef.current === reqId) setLoading(false);
       }
     },
-    [search, categoryFilter, sourceFilterId, githubTopicFilter, bookmarkFilter, statusFilter, sort, t]
+    [search, categoryFilter, sourceFilterId, githubTopicFilter, bookmarkFilter, sort, t]
   );
 
   const fetchSources = useCallback(async () => {
@@ -824,7 +835,7 @@ export default function ReaderPage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchArticles(page);
-  }, [page, search, categoryFilter, sourceFilterId, githubTopicFilter, bookmarkFilter, statusFilter, sort, fetchArticles]);
+  }, [page, search, categoryFilter, sourceFilterId, githubTopicFilter, bookmarkFilter, sort, fetchArticles]);
 
   const handleCategoryChange = useCallback((value: string) => {
     setCategoryFilter(value);
@@ -854,11 +865,6 @@ export default function ReaderPage() {
       else next.add(category);
       return next;
     });
-  }, []);
-
-  const handleStatusChange = useCallback((value: string) => {
-    setStatusFilter(value);
-    setPage(1);
   }, []);
 
   const handleSortChange = useCallback((value: string) => {
@@ -892,12 +898,13 @@ export default function ReaderPage() {
       });
       if (!response.ok) throw new Error("Failed to update bookmark");
       toast.success("Bookmark updated");
+      if (articles.find((article) => article.id === id)?.relatedSources?.length) void fetchArticles(page);
     } catch {
       const original = articles.find((article) => article.id === id)?.bookmarked ?? false;
       rollback(original);
       toast.error("Could not update bookmark");
     }
-  }, [articles]);
+  }, [articles, fetchArticles, page]);
 
   const summarizeSelectedArticle = useCallback(async (force = Boolean(selectedArticle?.aiSummary)) => {
     if (!selectedArticle || (!force && selectedArticle.aiSummary) || summaryLoading) return;
@@ -1077,8 +1084,8 @@ export default function ReaderPage() {
       <div className="flex h-dvh flex-col overflow-hidden">
       {/* Header */}
       <header className="flex-shrink-0 border-b border-border bg-background/50 backdrop-blur px-3 sm:px-6 py-3 flex items-center justify-between gap-2">
-        <Link href="/"         aria-label={t("Go to FastNews homepage")} className="flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <Link href="/" onClick={() => setActiveView("feeds")} aria-label={t("Go to FastNews homepage")} className="flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary max-[360px]:hidden">
             <Rss size={16} />
           </div>
           <div>
@@ -1095,9 +1102,10 @@ export default function ReaderPage() {
             size="sm"
             onClick={() => router.push("/discover/projects")}
             aria-label={t("Discover")}
-            className="h-7 px-2"
+            title={t("Discover")}
+            className="size-9 p-0 sm:size-10"
           >
-            <Compass size={13} className="sm:mr-1.5" /><span className="hidden sm:inline">{t("Discover")}</span>
+            <Compass size={16} />
           </Button>
           <Button
             variant="outline"
@@ -1106,7 +1114,7 @@ export default function ReaderPage() {
             disabled={loading || refreshingFeeds}
             aria-label={t("Fetch new articles from all RSS feeds")}
             title={t("Rebuild articles from saved RSS feeds. Existing articles are kept.")}
-            className="h-7 px-2"
+            className="size-9 p-0 sm:size-10"
           >
             {refreshingFeeds ? (
               <Loader2 size={12} className="animate-spin" />
@@ -1119,18 +1127,20 @@ export default function ReaderPage() {
             size="sm"
             onClick={() => setActiveView("briefing")}
             aria-label={t("Daily Briefing")}
-            className="h-7 px-2"
+            title={t("Daily Briefing")}
+            className="size-9 p-0 sm:size-10"
           >
-            <Sparkles size={13} className="sm:mr-1.5" /><span className="hidden sm:inline">{t("Daily Briefing")}</span>
+            <Sparkles size={16} />
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => router.push("/settings")}
             aria-label={t("AI Settings")}
-            className="h-7 px-2"
+            title={t("AI Settings")}
+            className="size-9 p-0 sm:size-10"
           >
-            <SettingsIcon size={13} className="sm:mr-1.5" /><span className="hidden sm:inline">{t("AI Settings")}</span>
+            <SettingsIcon size={16} />
           </Button>
         </div>
       </header>
@@ -1267,39 +1277,62 @@ export default function ReaderPage() {
 
         {/* Main content */}
         <main className="flex flex-1 flex-col min-w-0">
-          {activeView === "briefing" ? <BriefingPage embedded /> : <>
+          {activeView === "briefing" ? <BriefingPage embedded onBackToFeeds={() => setActiveView("feeds")} /> : <>
           <div className="shrink-0 border-b border-border px-4 py-2 sm:px-5">
             <Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: t("All Feeds") }]} loading={loading} loadingText={t("Loading articles…")} />
           </div>
           {refreshMessage && <p role="status" className="border-b border-border bg-muted/40 px-5 py-2 text-xs text-muted-foreground">{refreshMessage}</p>}
-          {/* Controls */}
-          <div className="flex-shrink-0 border-b border-border bg-background px-5 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <div className="relative flex-1 min-w-0">
-              <Search
-                size={14}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-              />
-              <Input
-                ref={searchInputRef}
-                data-reader-search
-                aria-label={t("Search articles")}
-                type="text"
-                value={search}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder={`${t("Search")}…`}
-                className="pl-9 pr-7 h-9 text-sm"
-              />
-              {search && (
-                <button
-                  onClick={() => handleSearchChange("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  aria-label={t("Clear search")}
+          {/* Reader controls */}
+          <div className="shrink-0 space-y-2 border-b border-border bg-background px-3 py-2 sm:px-5">
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 max-w-xl flex-1">
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={searchInputRef}
+                  data-reader-search
+                  aria-label={t("Search articles")}
+                  type="text"
+                  value={search}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  placeholder={t("Search") + "…"}
+                  className="h-9 pl-8 pr-7 text-sm"
+                />
+                {search && (
+                  <button onClick={() => handleSearchChange("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-label={t("Clear search")}>
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-expanded={filtersExpanded}
+                aria-controls="reader-filters"
+                onClick={() => setFiltersExpanded((open) => !open)}
+                className="h-9 shrink-0 gap-1.5"
+              >
+                <SlidersHorizontal size={14} />{t("Filters")}
+                {Boolean(mobileFilterValue || sourceFilterId) && <span className="h-2 w-2 rounded-full bg-primary" />}
+              </Button>
+              <label className="relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-input px-2.5 text-sm font-medium focus-within:ring-2 focus-within:ring-ring">
+                <ArrowUpDown size={14} />{t("Sort")}
+                <select
+                  id="sort-articles"
+                  aria-label={t("Sort articles")}
+                  title={t("Sort articles")}
+                  value={sort}
+                  onChange={(e) => handleSortChange(e.target.value)}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 >
-                  <X size={12} />
-                </button>
-              )}
+                  <option value="publishedAt:desc">{t("Newest published")}</option>
+                  <option value="publishedAt:asc">{t("Oldest published")}</option>
+                  <option value="createdAt:desc">{t("Recently added")}</option>
+                  <option value="relevanceScore:desc">{t("Most relevant")}</option>
+                  <option value="title:asc">{t("Title A–Z")}</option>
+                </select>
+              </label>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
+            <div id="reader-filters" hidden={!filtersExpanded}>
               <label className="sr-only" htmlFor="mobile-category-filter">{t("Filter by category or GitHub Blog topic")}</label>
               <select
                 id="mobile-category-filter"
@@ -1317,7 +1350,7 @@ export default function ReaderPage() {
                     handleCategoryChange("");
                   }
                 }}
-                className="h-10 min-w-0 rounded-md border border-input bg-background px-2 text-xs md:hidden"
+                className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs sm:max-w-xs"
               >
                 <option value="">{t("All categories and topics")}</option>
                 <optgroup label={t("Categories")}>
@@ -1334,97 +1367,39 @@ export default function ReaderPage() {
                   </optgroup>
                 )}
               </select>
-              <Tabs defaultValue="all" className="col-span-2 text-[12px] sm:col-span-1">
-                <TabsList className="w-full gap-1 sm:w-auto">
-                  <TabsTrigger
-                    value="all"
-                    onClick={() => { setBookmarkFilter("all"); setPage(1); }}
-                    className={cn(
-                      "min-h-9 flex-1 px-2 py-1 rounded-md transition-colors sm:flex-none",
-                      bookmarkFilter === "all"
-                        ? "bg-primary text-primary-foreground"
-                        : "data-[state=active]:bg-muted data-[state=active]:text-muted-foreground"
-                    )}
-                  >
-                    {t("All")}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="bookmarked"
-                    onClick={() => { setBookmarkFilter("bookmarked"); setPage(1); }}
-                    className={cn(
-                      "min-h-9 flex-1 px-2 py-1 rounded-md transition-colors sm:flex-none",
-                      bookmarkFilter === "bookmarked"
-                        ? "bg-primary text-primary-foreground"
-                        : "data-[state=active]:bg-muted data-[state=active]:text-muted-foreground"
-                    )}
-                  >
-                    <Bookmark size={12} /> {t("Saved")}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="unbookmarked"
-                    onClick={() => { setBookmarkFilter("unbookmarked"); setPage(1); }}
-                    className={cn(
-                      "min-h-9 flex-1 px-2 py-1 rounded-md transition-colors sm:flex-none",
-                      bookmarkFilter === "unbookmarked"
-                        ? "bg-primary text-primary-foreground"
-                        : "data-[state=active]:bg-muted data-[state=active]:text-muted-foreground"
-                    )}
-                  >
-                    {t("Unbookmarked")}
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-              <label className="sr-only" htmlFor="status-filter">{t("Filter by summary status")}</label>
-              <select
-                id="status-filter"
-                value={statusFilter}
-                onChange={(e) => handleStatusChange(e.target.value)}
-                className="h-10 min-w-0 rounded-md border border-input bg-background px-2 text-xs sm:h-8"
-              >
-                <option value="">{t("All statuses")}</option>
-                <option value="completed">{t("Summarized")}</option>
-                <option value="pending">{t("Pending")}</option>
-                <option value="failed">{t("Summary failed")}</option>
-              </select>
-              <label className="sr-only" htmlFor="sort-articles">{t("Sort articles")}</label>
-              <select
-                id="sort-articles"
-                value={sort}
-                onChange={(e) => handleSortChange(e.target.value)}
-                className="h-10 min-w-0 rounded-md border border-input bg-background px-2 text-xs sm:h-8"
-              >
-                <option value="publishedAt:desc">{t("Newest published")}</option>
-                <option value="publishedAt:asc">{t("Oldest published")}</option>
-                <option value="createdAt:desc">{t("Recently added")}</option>
-                <option value="relevanceScore:desc">{t("Most relevant")}</option>
-                <option value="title:asc">{t("Title A–Z")}</option>
-              </select>
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span className="font-medium" aria-live="polite">{total}</span> {t("Articles")}
-              </div>
-              <div className="col-span-2 flex items-center justify-between border-t border-border pt-2 sm:col-span-1 sm:border-l sm:border-t-0 sm:pl-2 sm:pt-0">
-                <span className="text-[11px]">{page} / {totalPages}</span>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!canGoBack}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="h-6 w-6 p-0"
-                  >
-                    <ChevronLeft size={12} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!canGoForward}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="h-6 w-6 p-0"
-                  >
-                    <span className="rot-180">←</span>
-                  </Button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground" aria-live="polite">{total} {t("Articles")}</span>
+                <div role="group" aria-label={t("Bookmark filters")} className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
+                  {([
+                    { value: "all", label: t("All"), icon: List },
+                    { value: "bookmarked", label: t("Saved"), icon: Bookmark },
+                    { value: "unbookmarked", label: t("Unbookmarked"), icon: BookmarkMinus },
+                  ] as const).map(({ value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={bookmarkFilter === value}
+                      onClick={() => { setBookmarkFilter(value); setPage(1); }}
+                      className={cn("flex h-7 w-8 items-center justify-center rounded text-muted-foreground hover:bg-background", bookmarkFilter === value && "bg-background text-primary shadow-sm")}
+                    >
+                      <Icon size={15} />
+                    </button>
+                  ))}
                 </div>
               </div>
+              <nav aria-label={t("Article pages")} className="ml-auto flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">{page} / {totalPages}</span>
+                <Button variant="ghost" size="sm" disabled={!canGoBack} onClick={() => setPage((p) => Math.max(1, p - 1))} className="h-8 gap-0.5 px-1.5 text-xs">
+                  <ChevronLeft size={14} />{t("Previous")}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={!canGoForward} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="h-8 gap-0.5 px-1.5 text-xs">
+                  {t("Next")}<ChevronRight size={14} />
+                </Button>
+              </nav>
             </div>
           </div>
 

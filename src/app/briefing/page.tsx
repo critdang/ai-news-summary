@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, CheckCircle2, CircleAlert, Clock3, ExternalLink, Loader2, Newspaper, Rss, Settings, ShieldAlert, Sparkles, Zap } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, CircleAlert, Clock3, ExternalLink, Loader2, Newspaper, Rss, Settings, ShieldAlert, Sparkles, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
@@ -13,6 +13,7 @@ type BriefingArticle = {
   title: string;
   url: string;
   publisher: string;
+  publishers?: string[];
   category: string;
   displayDate: string | null;
   dateLabel: string;
@@ -43,13 +44,14 @@ const IMPACTS = [
   { value: "low", label: "Low", Icon: Zap, tone: "text-sky-400 border-sky-500/30 bg-sky-500/10" },
 ] as const;
 
-export default function BriefingPage({ embedded = false }: { embedded?: boolean }) {
+export default function BriefingPage({ embedded = false, onBackToFeeds }: { embedded?: boolean; onBackToFeeds?: () => void }) {
   const { language, t } = useLanguage();
   const [articles, setArticles] = useState<BriefingArticle[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [selectedImpacts, setSelectedImpacts] = useState<string[]>(["critical", "medium", "low"]);
   const [hours, setHours] = useState(24);
+  const [refreshFeeds, setRefreshFeeds] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scanned, setScanned] = useState(0);
@@ -81,11 +83,13 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
     setRefresh(null);
     setProviderInfo(null);
     setOmitted(0);
+    setArticles([]);
+    setTruncated(false);
     try {
       const response = await fetch("/api/briefing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hours, categories: selectedCategories }),
+        body: JSON.stringify({ hours, categories: selectedCategories, refreshFeeds }),
       });
       const body = await response.json();
       if (body.refresh) setRefresh(body.refresh);
@@ -159,10 +163,10 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
       </header>}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-6xl space-y-6 p-3 sm:p-5 md:p-8">
-          {embedded && <Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: t("Daily Briefing") }]} loading={loading} loadingText={t("Loading briefing data…")} />}
-          <section className="rounded-2xl border border-border bg-card p-5 md:p-6">
-            <div className="mb-5 flex rounded-xl border border-border bg-muted/40 p-1">
+        <div className="mx-auto max-w-6xl space-y-3 p-3 sm:space-y-6 sm:p-5 md:p-8">
+          {embedded && <div className="flex flex-wrap items-center justify-between gap-2"><Breadcrumbs items={[{ label: "FastNews", href: "/" }, { label: t("Daily Briefing") }]} loading={loading} loadingText={t("Loading briefing data…")} />{onBackToFeeds && <Button variant="outline" size="sm" onClick={onBackToFeeds}><ArrowLeft size={14} />{t("All Feeds")}</Button>}</div>}
+          <section className="rounded-xl border border-border bg-card p-3 sm:rounded-2xl sm:p-5 md:p-6">
+            <div className="mb-3 flex rounded-lg border border-border bg-muted/40 p-1 sm:mb-5">
               <button
                 type="button"
                 onClick={() => setBriefingMode("feeds")}
@@ -182,13 +186,32 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
             </div>
             {briefingMode === "feeds" ? (
               <>
-                <div className="mb-4 flex items-center gap-2 text-sm font-semibold"><Sparkles size={16} className="text-primary" />{t("Generate from saved RSS feeds")}</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="mr-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 size={13} />{t("Range")}</span>
-                  {RANGES.map((range) => <button key={range.hours} onClick={() => setHours(range.hours)} aria-pressed={hours === range.hours} className={cn("rounded-lg border px-3 py-1.5 text-xs font-medium", hours === range.hours ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground")}>{range.label}</button>)}
+                <div className="mb-3 flex items-center gap-2 text-sm font-semibold"><Sparkles size={16} className="text-primary" />{t("Generate from saved RSS feeds")}</div>
+                <div className="grid grid-cols-2 gap-2 sm:max-w-xl">
+                  <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5"><Clock3 size={13} />{t("Range")}</span>
+                    <select value={hours} onChange={(event) => setHours(Number(event.target.value))} className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                      {RANGES.map((range) => <option key={range.hours} value={range.hours}>{range.label}</option>)}
+                    </select>
+                  </label>
+                  <details className="relative min-w-0 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer list-none">
+                      <span className="mb-1 block">{t("Categories")}</span>
+                      <span className="flex h-9 items-center justify-between gap-1 rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                        <span className="truncate">{selectedCategories.length ? selectedCategories.length + " " + t("Selected") : t("All categories")}</span><ChevronDown size={14} />
+                      </span>
+                    </summary>
+                    <div className="absolute right-0 z-10 mt-1 w-56 space-y-1 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-md">
+                      <button type="button" onClick={() => setSelectedCategories([])} className="w-full rounded px-2 py-1.5 text-left hover:bg-muted">{t("All categories")}</button>
+                      {categories.map((category) => <label key={category} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"><input type="checkbox" checked={selectedCategories.includes(category)} onChange={() => toggleItem(category, selectedCategories, setSelectedCategories)} className="accent-primary" />{category}</label>)}
+                    </div>
+                  </details>
                 </div>
-                {categories.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2"><span className="mr-1 text-xs text-muted-foreground">{t("Categories")}</span>{categories.map((category) => <button key={category} onClick={() => toggleItem(category, selectedCategories, setSelectedCategories)} aria-pressed={selectedCategories.includes(category)} className={cn("rounded-full border px-2.5 py-1 text-xs", selectedCategories.includes(category) ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground")}>{category}</button>)}</div>}
-                <div className="mt-5 flex items-center gap-3 border-t border-border pt-4">
+                <label className="mt-3 flex items-start gap-2 text-sm">
+                  <input type="checkbox" checked={refreshFeeds} onChange={(event) => setRefreshFeeds(event.target.checked)} className="mt-1 accent-primary" />
+                  <span>{t("Refresh feeds first")}<span className="block text-xs text-muted-foreground">{t("Otherwise, the briefing uses articles already saved in the reader.")}</span></span>
+                </label>
+                <div className="mt-3 flex items-center gap-3 border-t border-border pt-3">
                   <Button onClick={() => void generateBriefing()} disabled={loading} className="flex-1">
                     {loading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Sparkles size={15} className="mr-2" />}
                     {loading ? t("Fetching feeds and generating…") : t("Generate Briefing")}
@@ -238,7 +261,7 @@ export default function BriefingPage({ embedded = false }: { embedded?: boolean 
                 return <article key={article.id} className={cn("rounded-xl border border-l-4 border-border bg-card p-4 transition-colors hover:bg-muted/20", article.impact === "critical" ? "border-l-red-500" : article.impact === "medium" ? "border-l-amber-500" : "border-l-sky-500")}>
                   <div className="flex items-start gap-2.5"><Icon size={16} className={cn("mt-0.5 shrink-0", config.tone.split(" ")[0])} /><div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold leading-snug">{article.title}</h3><span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase", config.tone)}>{config.label}</span></div>
-                    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground"><span>{article.publisher}</span><span>·</span><span>{article.category}</span>{article.displayDate && <><span>·</span><span>{t(article.dateLabel)} {new Date(article.displayDate).toLocaleString(language === "vi" ? "vi-VN" : "en-US")}</span></>}</div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground"><span>{article.publishers?.join(" · ") || article.publisher}</span><span>·</span><span>{article.category}</span>{article.displayDate && <><span>·</span><span>{t(article.dateLabel)} {new Date(article.displayDate).toLocaleString(language === "vi" ? "vi-VN" : "en-US")}</span></>}</div>
                     <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{article.summary}</p>
                     <p className="mt-2 text-xs text-foreground/80"><CheckCircle2 size={13} className="mr-1.5 inline text-primary" />{article.relevanceExplanation}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">{article.tags.slice(0, 5).map((tag) => <span key={tag} className="rounded-full border border-border px-2 py-0.5 text-[10px] text-muted-foreground">#{tag}</span>)}                    <a href={article.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"><ExternalLink size={12} />{t("Source")}</a></div>

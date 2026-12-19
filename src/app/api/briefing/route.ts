@@ -1,3 +1,4 @@
+import { withRequestHistory } from "@/lib/requestHistory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { summarizeArticle, summarizeBatch, type AIProviderSelection, type BatchArticleInput } from "@/lib/aiProvider";
@@ -12,8 +13,9 @@ import * as cheerio from "cheerio";
 import { authenticatedUser } from "@/lib/api-auth";
 import { getUserProviderKeys } from "@/lib/providerCredentials";
 import { extractGitHubRepository, fetchGitHubRepositoryMetadata } from "@/lib/githubRssEnrichment";
+import { groupStories } from "@/lib/storyGrouping";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const ALLOWED_HOURS = new Set([12, 24, 48, 72, 168]);
 const FEED_FETCH_CONCURRENCY = 4;
@@ -123,7 +125,8 @@ async function fetchSelectedSources(
   const uniqueCandidates = new Map<string, (typeof fetched)[number]["candidates"][number]>();
   for (const result of fetched) {
     for (const candidate of result.candidates) {
-      if (!uniqueCandidates.has(candidate.canonicalUrl)) uniqueCandidates.set(candidate.canonicalUrl, candidate);
+      const key = JSON.stringify([candidate.sourceId, candidate.canonicalUrl]);
+      if (!uniqueCandidates.has(key)) uniqueCandidates.set(key, candidate);
     }
   }
   const candidates = [...uniqueCandidates.values()];
@@ -156,7 +159,7 @@ async function fetchSelectedSources(
   };
 }
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
+async function handlePOST(request: NextRequest): Promise<NextResponse> {
   const { userId, response } = await authenticatedUser();
   if (!userId) return response!;
   let body: unknown;
@@ -234,6 +237,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!Array.isArray(categories) || categories.length > 20 || categories.some((name) => typeof name !== "string" || name.length > 100)) {
     return NextResponse.json({ error: "Category filter is invalid" }, { status: 400 });
   }
+  if (input.refreshFeeds !== undefined && typeof input.refreshFeeds !== "boolean") {
+    return NextResponse.json({ error: "Feed refresh option is invalid" }, { status: 400 });
+  }
 
   try {
     const now = new Date();
@@ -246,7 +252,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         orderBy: [{ category: { name: "asc" } }, { title: "asc" }],
       }),
     ]);
-    const refresh = await fetchSelectedSources(
+    const refresh = input.refreshFeeds === false ? null : await fetchSelectedSources(
       configuredSources as BriefingSource[],
       cutoff,
       now,
@@ -259,6 +265,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       where: {
         source: {
           userId,
+          isActive: true,
           ...(categories.length ? { category: { name: { in: categories as string[] } } } : {}),
         },
         OR: [
@@ -278,6 +285,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         title: true,
         url: true,
         canonicalUrl: true,
+        sourceId: true,
         excerpt: true,
         summary: true,
         aiSummary: true,
@@ -293,16 +301,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ data: [], scanned: 0, summarized: 0, hours, refresh, truncated: false, omitted: 0 });
     }
 
-    const inputs: BatchArticleInput[] = articles.map((article) => ({
+    const stories = groupStories(articles);
+    const inputs: BatchArticleInput[] = stories.map((group) => {
+      const article = group[0];
+      return ({
       canonicalUrl: article.canonicalUrl,
       title: article.title,
       publisher: article.source.title,
       publishedAt: (article.publishedAt ?? article.githubUpdatedAt ?? article.firstSeenAt).toISOString(),
-      excerpt: article.excerpt || article.summary || article.aiSummary || null,
+      excerpt: group.map((item) => `${item.source.title}: ${item.excerpt || item.summary || item.aiSummary || ""}`).join("\n"),
       category: article.source.category.name,
-    }));
+      });
+    });
     const prepared = prepareArticleBatches(inputs, {
-      maxArticles: 15,
+      maxArticles: 5,
       maxInputChars: 20_000,
       maxExcerptChars: 1_200,
     });
@@ -314,7 +326,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const summaries = new Map(
       responses.flatMap((response) => response?.results.map((result) => [result.canonicalUrl, result] as const) ?? [])
     );
-    const data = articles.flatMap((article) => {
+    const data = stories.flatMap((group) => {
+      const article = group[0];
       const summary = summaries.get(article.canonicalUrl);
       if (!summary) return [];
       return [{
@@ -322,6 +335,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         title: article.title,
         url: article.url,
         publisher: article.source.title,
+        publishers: group.map((item) => item.source.title),
         category: article.source.category.name,
         displayDate: (article.publishedAt ?? article.githubUpdatedAt ?? article.firstSeenAt).toISOString(),
         dateLabel: article.publishedAt ? "Published" : article.githubUpdatedAt ? "Updated" : "Received",
@@ -336,13 +350,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({
         error: `AI provider ${provider.provider || "configured"} could not summarize the fetched articles. Check provider credentials, model access, or rate limits.`,
         refresh,
-        scanned: articles.length,
+        scanned: stories.length,
       }, { status: 502 });
     }
-    const omitted = articles.length - data.length;
+    const omitted = stories.length - data.length;
     return NextResponse.json({
       data,
-      scanned: articles.length,
+      scanned: stories.length,
       summarized: data.length,
       hours,
       refresh,
@@ -356,3 +370,5 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Could not fetch feeds or generate the daily briefing" }, { status: 500 });
   }
 }
+
+export const POST = withRequestHistory("POST", "/api/briefing", handlePOST);

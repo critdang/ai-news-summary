@@ -20,6 +20,7 @@
  */
 
 import { prisma } from "../src/lib/prisma.ts";
+import { writeRequestHistory, type RequestOutcome } from "../src/lib/requestHistoryStore.ts";
 import { parseFeed } from "../src/lib/rss/parser.ts";
 import { canonicalizeUrl } from "../src/lib/urlUtils.ts";
 import { categorySlug, DEFAULT_CATEGORIES } from "../src/lib/categoryUtils.ts";
@@ -226,7 +227,14 @@ export async function fetchSourceCandidates(
 
   let parsed;
   try {
-    parsed = await parseFeed(source.url);
+    try {
+      parsed = await parseFeed(source.url);
+    } catch (error) {
+      const aborted = error instanceof Error && (error.name === "AbortError" || /operation was aborted/i.test(error.message));
+      if (!aborted) throw error;
+      // A single retry can recover from a transient feed timeout.
+      parsed = await parseFeed(source.url);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // Update feed health: record failure.
@@ -345,6 +353,26 @@ async function updateFeedHealth(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function runIngestion(options: { scheduled?: boolean; userId?: string } = {}): Promise<void> {
+  if (!options.userId) {
+    await runIngestionWork(options);
+    return;
+  }
+  const started = Date.now();
+  const scheduled = options.scheduled ?? process.env.INGESTION_SCHEDULED === "true";
+  const route = scheduled ? "/api/cron/ingest" : "/api/ingestion/refresh";
+  try {
+    const result = await runIngestionWork(options);
+    await writeRequestHistory({ userId: options.userId, method: "JOB", route,
+      outcome: result?.outcome ?? "success", durationMs: Date.now() - started, message: result?.message });
+  } catch (error) {
+    await writeRequestHistory({ userId: options.userId, method: "JOB", route,
+      outcome: "failed", durationMs: Date.now() - started,
+      message: error instanceof Error ? error.message : "Ingestion failed" });
+    throw error;
+  }
+}
+
+async function runIngestionWork(options: { scheduled?: boolean; userId?: string }): Promise<{ outcome: RequestOutcome; message?: string } | undefined> {
   const scheduled = options.scheduled ?? process.env.INGESTION_SCHEDULED === "true";
   if (!options.userId) {
     const users = await prisma.user.findMany({ select: { id: true } });
@@ -368,7 +396,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
     const intervalHours = preferences?.ingestionIntervalHours ?? 12;
     if (!isScheduledIngestionDue(latestRun?.completedAt ?? null, intervalHours)) {
       console.log(`[ingest] scheduled run skipped; the ${intervalHours}-hour interval has not elapsed`);
-      return;
+      return { outcome: "skipped", message: "Scheduled interval has not elapsed." };
     }
     await ensureGitHubBlogSource(userId);
   }
@@ -410,17 +438,28 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
       },
     });
     console.log("No sources configured. Ingestion run completed.");
-    return;
+    return { outcome: "success" };
   }
 
   const eligibleSources = sources.filter((source) => (sourceAllocations.get(source.id) ?? 0) > 0);
   const fetchedSources = await mapWithConcurrency(eligibleSources, FEED_FETCH_CONCURRENCY, async (source) => {
-    const fetched = await fetchSourceCandidates(
-      { ...source, category: source.category.name },
-      sourceAllocations.get(source.id) ?? 0,
-      { enableGitHubEnrichment: preferences?.githubEnrichmentEnabled ?? true }
-    );
-    return { source, fetched };
+    const started = Date.now();
+    try {
+      const fetched = await fetchSourceCandidates(
+        { ...source, category: source.category.name },
+        sourceAllocations.get(source.id) ?? 0,
+        { enableGitHubEnrichment: preferences?.githubEnrichmentEnabled ?? true }
+      );
+      await writeRequestHistory({ userId, method: "FEED", route: scheduled ? "/api/cron/ingest" : "/api/ingestion/refresh",
+        outcome: fetched.error ? "failed" : "success", durationMs: Date.now() - started,
+        message: source.title + (fetched.error ? ": " + fetched.error : "") });
+      return { source, fetched };
+    } catch (error) {
+      await writeRequestHistory({ userId, method: "FEED", route: scheduled ? "/api/cron/ingest" : "/api/ingestion/refresh",
+        outcome: "failed", durationMs: Date.now() - started,
+        message: source.title + ": " + (error instanceof Error ? error.message : "Feed failed") });
+      throw error;
+    }
   });
   const hadError = fetchedSources.some(({ fetched }) => Boolean(fetched.error));
   const totalFetched = fetchedSources.reduce((sum, item) => sum + item.fetched.fetched, 0);
@@ -428,22 +467,24 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
   const uniqueCandidates = new Map<string, ArticleCandidate>();
   for (const { fetched } of fetchedSources) {
     for (const candidate of fetched.candidates) {
-      if (uniqueCandidates.has(candidate.canonicalUrl)) duplicateCount++;
-      else uniqueCandidates.set(candidate.canonicalUrl, candidate);
+      const key = JSON.stringify([candidate.sourceId, candidate.canonicalUrl]);
+      if (uniqueCandidates.has(key)) duplicateCount++;
+      else uniqueCandidates.set(key, candidate);
     }
   }
   const candidates = [...uniqueCandidates.values()];
   const existing = candidates.length ? await prisma.article.findMany({
     where: { canonicalUrl: { in: candidates.map((candidate) => candidate.canonicalUrl) }, source: { userId } },
-    select: { canonicalUrl: true },
+    select: { canonicalUrl: true, sourceId: true },
   }) : [];
-  const existingUrls = new Set(existing.map((article) => article.canonicalUrl));
-  const newCandidates = candidates.filter((candidate) => !existingUrls.has(candidate.canonicalUrl));
+  const existingKeys = new Set(existing.map((article) => JSON.stringify([article.sourceId, article.canonicalUrl])));
+  const isExisting = (candidate: ArticleCandidate) => existingKeys.has(JSON.stringify([candidate.sourceId, candidate.canonicalUrl]));
+  const newCandidates = candidates.filter((candidate) => !isExisting(candidate));
   duplicateCount += candidates.length - newCandidates.length;
 
   // Refresh available feed content and optional GitHub metadata for known
   // articles without replacing user notes, bookmarks, or saved AI summaries.
-  const existingCandidates = candidates.filter((candidate) => existingUrls.has(candidate.canonicalUrl));
+  const existingCandidates = candidates.filter(isExisting);
   await mapWithConcurrency(existingCandidates, 4, async (candidate) => {
     const data: {
       excerpt?: string;
@@ -468,7 +509,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
     if (Object.keys(data).length === 0) return;
 
     await prisma.article.updateMany({
-      where: { canonicalUrl: candidate.canonicalUrl, source: { userId } },
+      where: { canonicalUrl: candidate.canonicalUrl, sourceId: candidate.sourceId, source: { userId } },
       data,
     });
   });
@@ -508,7 +549,7 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
       newCount: totalNew,
       errorCount: sourceFailures,
       errorMessage: hadError
-        ? fetchedSources.flatMap(({ fetched }) => fetched.error ? [fetched.error] : []).join("; ")
+        ? fetchedSources.flatMap(({ source, fetched }) => fetched.error ? [source.title + ": " + fetched.error] : []).join("; ")
         : null,
       sourcesProcessed: sources.length,
     },
@@ -517,5 +558,9 @@ export async function runIngestion(options: { scheduled?: boolean; userId?: stri
   console.log(
     `[ingest] Run ${run.id} ${status}: sources=${sources.length} fetched=${totalFetched} new=${totalNew} duplicates=${duplicateCount} durationMs=${Date.now() - startedAt}`
   );
+  return {
+    outcome: status === "completed" ? "success" : status === "partial" ? "partial" : "failed",
+    message: hadError ? fetchedSources.flatMap(({ source, fetched }) => fetched.error ? [source.title + ": " + fetched.error] : []).join("; ") : undefined,
+  };
 }
 

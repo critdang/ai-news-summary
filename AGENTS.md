@@ -46,6 +46,9 @@ Data Science, 3D Printing, 3D Modeling/CAD and Maker projects.
 - Make ingestion idempotent and prevent duplicate articles.
 
 ## Development Workflow
+- Use `src/lib/requestHistory.ts` for authenticated application API handlers and
+  `requestHistoryStore.ts` for background jobs. Record operational metadata only.
+  See `ARCHITECTURE.md` for coverage and limitations.
 - Inspect existing code before making significant changes.
 - Write a plan before major architectural changes.
 - Do not rewrite the entire project without approval.

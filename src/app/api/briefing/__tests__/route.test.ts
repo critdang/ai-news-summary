@@ -118,6 +118,33 @@ beforeEach(() => {
 });
 
 describe("POST /api/briefing", () => {
+  it("can generate from saved articles without refreshing feeds", async () => {
+    const response = await POST(new NextRequest("http://localhost/api/briefing", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hours: 24, refreshFeeds: false }),
+    }));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.refresh).toBeNull();
+    expect(body.summarized).toBe(61);
+    expect(mockParseFeed).not.toHaveBeenCalled();
+    expect(mockPrisma.article.findMany.mock.calls[0][0].where.source.isActive).toBe(true);
+  });
+  it("reports the number of articles omitted when a batch fails", async () => {
+    mockSummarizeBatch.mockResolvedValueOnce(null);
+    const response = await POST(new NextRequest("http://localhost/api/briefing", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hours: 24 }),
+    }));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.scanned).toBe(61);
+    expect(body.summarized).toBe(56);
+    expect(body.omitted).toBe(5);
+    expect(body.truncated).toBe(true);
+  });
+
   it("includes every matching feed article and summarizes batches beyond the old limit", async () => {
     const request = new NextRequest("http://localhost/api/briefing", {
       method: "POST",
@@ -134,7 +161,7 @@ describe("POST /api/briefing", () => {
     expect(body.data).toHaveLength(61);
     expect(body.truncated).toBe(false);
     expect(mockPrisma.article.createMany.mock.calls[0][0].data).toHaveLength(61);
-    expect(mockSummarizeBatch).toHaveBeenCalledTimes(5);
+    expect(mockSummarizeBatch).toHaveBeenCalledTimes(13);
     expect(body.data[0].dateLabel).toBe("Updated");
     expect(body.data[1].dateLabel).toBe("Received");
 
@@ -142,6 +169,7 @@ describe("POST /api/briefing", () => {
     expect(articleQuery.take).toBeUndefined();
     expect(articleQuery.where.source).toEqual({
       userId: "user-1",
+      isActive: true,
       category: { name: { in: ["AI"] } },
     });
     expect(articleQuery.where.OR).toHaveLength(3);
